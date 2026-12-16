@@ -1,0 +1,812 @@
+"""Foreground masking, geometric registration, and structural change proposals."""
+
+from dataclasses import dataclass
+from io import BytesIO
+
+import cv2 as cv
+import numpy as np
+from PIL import Image
+
+
+class RetakeRequired(ValueError):
+    """The images cannot support a reliable comparison."""
+
+    def __init__(self, message: str, side: str = "after", code: str = "alignment", diagnostics=None):
+        super().__init__(message)
+        self.side = side
+        self.code = code
+        self.diagnostics = diagnostics or {}
+
+
+@dataclass(frozen=True)
+class Finding:
+    kind: str
+    box: tuple[int, int, int, int]
+    extent_px: int
+    evidence_pixels: int
+    chroma_signature: tuple[float, float] | None = None
+
+
+@dataclass
+class Comparison:
+    common_view: np.ndarray
+    marked_view: np.ndarray
+    coverage: float
+    region_count: int
+    area_percent: float
+    inliers: int
+    alignment: str
+    diagnostics: dict
+    limited: bool
+    findings: tuple[Finding, ...]
+    before_view: np.ndarray
+    unmarked_view: np.ndarray | None = None
+
+
+def decode_photo(raw: bytes) -> np.ndarray:
+    if not raw.startswith(b"\xff\xd8") or len(raw) > 8 * 1024 * 1024:
+        raise ValueError("En fazla 8 MB boyutunda bir kamera JPEG'i kullan.")
+    try:
+        with Image.open(BytesIO(raw), formats=["JPEG"]) as header:
+            width, height = header.size
+            if width * height > 20_000_000 or min(width, height) < 100:
+                raise ValueError("Kamera fotoğrafı 100 pikselden küçük veya 20 megapikselden büyük.")
+        image = cv.imdecode(np.frombuffer(raw, np.uint8), cv.IMREAD_COLOR)
+    except (cv.error, OSError, Image.DecompressionBombError) as error:
+        raise ValueError("Fotoğraf okunamadı. Yeniden çek.") from error
+    if image is None or min(image.shape[:2]) < 100:
+        raise ValueError("Fotoğraf okunamadı veya çok küçük. Yeniden çek.")
+    return image
+
+
+def trim_black_bars(image: np.ndarray) -> np.ndarray:
+    """Remove only paired, flat black bars with a clear content transition."""
+    gray = cv.cvtColor(image, cv.COLOR_BGR2GRAY)
+    for axis in (1, 0):
+        oriented = gray if axis == 1 else gray.T
+        width = oriented.shape[1]
+        if width < 100:
+            continue
+        black = (np.percentile(oriented, 98, axis=0) <= 12) & (oriented.std(axis=0) <= 5)
+        nonblack = np.flatnonzero(~black)
+        if nonblack.size < 100:
+            continue
+        start, stop = int(nonblack[0]), int(nonblack[-1]) + 1
+        extent = width - stop
+        if min(start, extent) < .045 * width or abs(start - extent) > .18 * max(start, extent):
+            continue
+        if stop - start < .28 * width:
+            continue
+        gap = max(4, round(width * .016))
+        start_check = np.median(oriented[:, start+gap:start+2*gap], axis=1)
+        end_check = np.median(oriented[:, stop-2*gap:stop-gap], axis=1)
+        if min(np.mean(start_check >= 26), np.mean(end_check >= 26)) < .62:
+            continue
+        return image[:, start:stop].copy() if axis == 1 else image[start:stop].copy()
+    return image
+
+
+def resize_for_analysis(image: np.ndarray, limit: int = 850) -> np.ndarray:
+    height, width = image.shape[:2]
+    scale = min(1.0, limit / max(height, width))
+    return cv.resize(image, (round(width * scale), round(height * scale)), interpolation=cv.INTER_AREA)
+
+
+def remove_background_spill(image: np.ndarray, mask: np.ndarray) -> np.ndarray:
+    gray = cv.cvtColor(image, cv.COLOR_BGR2GRAY)
+    pixels = gray[mask > 0]
+    threshold, _ = cv.threshold(pixels, 0, 255, cv.THRESH_BINARY | cv.THRESH_OTSU)
+    rim = cv.dilate(mask, np.ones((9, 9), np.uint8)) > mask
+    if not np.any(rim):
+        return mask
+    bright_object = float(np.median(pixels)) > float(np.median(gray[rim]))
+    far_side = gray > threshold if bright_object else gray <= threshold
+    if np.mean(far_side[rim]) > 0.13:
+        return mask
+    eligible = (mask > 0) & far_side
+    fraction = np.count_nonzero(eligible) / pixels.size
+    if not 0.64 <= fraction <= 0.94:
+        return mask
+    if abs(float(np.median(gray[eligible])) - float(np.median(gray[(mask > 0) & ~far_side]))) < 65:
+        return mask
+    candidate = np.where(eligible, 255, 0).astype(np.uint8)
+    contours, _ = cv.findContours(candidate, cv.RETR_EXTERNAL, cv.CHAIN_APPROX_SIMPLE)
+    outline = max(contours, key=cv.contourArea)
+    cleaned = np.zeros_like(mask)
+    cv.drawContours(cleaned, [outline], -1, 255, cv.FILLED)
+    cleaned &= mask
+    return cleaned if cv.countNonZero(cleaned) >= 0.64 * pixels.size else mask
+
+
+def uniform_background_mask(image):
+    """Use the border as a background sample when its tones are consistent."""
+    gray = cv.cvtColor(image, cv.COLOR_BGR2GRAY)
+    h, w = gray.shape
+    rim = max(2, round(min(h, w) * 0.04))
+    border = np.concatenate((gray[:rim].ravel(), gray[-rim:].ravel(),
+                             gray[:, :rim].ravel(), gray[:, -rim:].ravel()))
+    low, high = np.percentile(border, (10, 90))
+    if high - low > 23:
+        return None
+    background = np.median(border)
+    threshold, high_pixels = cv.threshold(gray, 0, 255, cv.THRESH_BINARY | cv.THRESH_OTSU)
+    if abs(background - threshold) < 23:
+        return None
+    mask = cv.bitwise_not(high_pixels) if background > threshold else high_pixels
+    mask = cv.morphologyEx(mask, cv.MORPH_CLOSE, cv.getStructuringElement(cv.MORPH_ELLIPSE, (5, 5)))
+    count, labels, stats, _ = cv.connectedComponentsWithStats(mask)
+    if count < 2:
+        return None
+    largest = 1 + int(np.argmax(stats[1:, cv.CC_STAT_AREA]))
+    x, y, width, height, area = stats[largest]
+    if (not 0.03 <= area / mask.size <= 0.82 or area < 0.88 * cv.countNonZero(mask)
+            or x <= 2 or y <= 2 or x + width >= w - 2 or y + height >= h - 2):
+        return None
+    foreground = labels == largest
+    if abs(float(np.median(gray[foreground])) - background) < 45:
+        return None
+    core = foreground[h // 4:3 * h // 4, w // 4:3 * w // 4]
+    if np.count_nonzero(core) < area * 0.14:
+        return None
+    mask = np.uint8(foreground) * 255
+    holes, hierarchy = cv.findContours(mask, cv.RETR_CCOMP, cv.CHAIN_APPROX_SIMPLE)
+    if hierarchy is not None:
+        for contour, relation in zip(holes, hierarchy[0]):
+            if relation[3] >= 0 and cv.contourArea(contour) < 0.025 * area:
+                cv.drawContours(mask, [contour], -1, 255, cv.FILLED)
+    return mask
+
+
+def foreground_mask(image: np.ndarray) -> np.ndarray:
+    output_height, output_width = image.shape[:2]
+    # Graph cut is expensive on large images. Only the outline is computed
+    # at this size; the comparison and fine texture retain their full resolution.
+    image = resize_for_analysis(image, limit=510)
+    height, width = image.shape[:2]
+    fast = uniform_background_mask(image)
+    if fast is not None:
+        return cv.resize(fast, (output_width, output_height), interpolation=cv.INTER_NEAREST)
+    _, variation = cv.meanStdDev(image)
+    if float(variation.max()) < 3:
+        raise RetakeRequired("Nesne arka plandan ayrılamadı. Daha zıt renkli bir zemin kullan.")
+    for margin in (0.045, 0.012, 0.12):
+        x_margin, y_margin = max(2, round(width * margin)), max(2, round(height * margin))
+        labels = np.zeros((height, width), np.uint8)
+        rectangle = (x_margin, y_margin, width - 2 * x_margin, height - 2 * y_margin)
+        try:
+            cv.grabCut(image, labels, rectangle, None, None, 4, cv.GC_INIT_WITH_RECT)
+        except cv.error:
+            continue
+        mask = np.where((labels == cv.GC_FGD) | (labels == cv.GC_PR_FGD), 255, 0).astype(np.uint8)
+        count, components, stats, _ = cv.connectedComponentsWithStats(mask)
+        if count < 2:
+            continue
+        largest = 1 + int(np.argmax(stats[1:, cv.CC_STAT_AREA]))
+        mask = np.where(components == largest, 255, 0).astype(np.uint8)
+        mask = remove_background_spill(image, mask)
+        area = cv.countNonZero(mask)
+        core = mask[height // 4:3 * height // 4, width // 4:3 * width // 4]
+        frame = mask[y_margin:y_margin + rectangle[3], x_margin:x_margin + rectangle[2]]
+        contact = (max(np.count_nonzero(frame[0]), np.count_nonzero(frame[-1])) / frame.shape[1],
+                   max(np.count_nonzero(frame[:, 0]), np.count_nonzero(frame[:, -1])) / frame.shape[0])
+        if (0.02 <= area / mask.size <= 0.86
+                and cv.countNonZero(core) >= area * 0.14
+                and max(contact) < (0.06 if margin > 0.02 else 0.10)):
+            if (width, height) != (output_width, output_height):
+                return cv.resize(mask, (output_width, output_height), interpolation=cv.INTER_NEAREST)
+            return mask
+
+    raise RetakeRequired("Nesne arka plandan ayrılamadı. Eşyanın tamamını göster ve zıt renkli düz zemin kullan.")
+
+
+def register_outline(reference, current, reference_mask, current_mask):
+    """Align a low-texture object only if shape and surface agree after alignment."""
+    target_area, source_area = cv.countNonZero(reference_mask), cv.countNonZero(current_mask)
+    scale = float(np.sqrt(target_area / source_area))
+    if not 0.75 <= scale <= 1.33:
+        raise RetakeRequired("Çekim uzaklığı çok farklı. Ölçek farkı sınır hizalaması için fazla.")
+
+    def center(mask):
+        moments = cv.moments(mask, binaryImage=True)
+        return np.array([moments["m10"], moments["m01"]]) / moments["m00"]
+
+    translation = center(reference_mask) - scale * center(current_mask)
+    initial = np.array([[scale, 0, translation[0]], [0, scale, translation[1]]], dtype=np.float32)
+    size = reference.shape[::-1]
+    prepared = cv.warpAffine(current_mask, initial, size)
+    fixed = cv.GaussianBlur(reference_mask, (9, 9), 0)
+    moving = cv.GaussianBlur(prepared, (9, 9), 0)
+    message = "Nesne sınırları veya yüzey ayrıntıları yeterince uyuşmadı."
+    last_measurements = {}
+    best = None
+    for motion in (cv.MOTION_EUCLIDEAN, cv.MOTION_AFFINE):
+        try:
+            score, correction = cv.findTransformECC(
+                fixed, moving, np.eye(2, 3, dtype=np.float32), motion,
+                (cv.TERM_CRITERIA_EPS | cv.TERM_CRITERIA_COUNT, 45, 1e-5),
+            )
+        except cv.error:
+            continue
+        if not np.isfinite(correction).all():
+            continue
+        singular = np.linalg.svd(correction[:, :2], compute_uv=False)
+        if (score < 0.92 or cv.determinant(correction[:, :2]) <= 0
+                or singular.min() < 0.82 or singular.max() > 1.20
+                or max(abs(correction[0, 1]), abs(correction[1, 0])) > 0.28):
+            last_measurements = {"outline_correlation": round(float(score), 3)}
+            continue
+
+        transform = np.vstack((cv.invertAffineTransform(correction), [0, 0, 1])) @ np.vstack((initial, [0, 0, 1]))
+        aligned_mask = cv.warpPerspective(current_mask, transform, size, flags=cv.INTER_NEAREST)
+        common = cv.bitwise_and(reference_mask, aligned_mask)
+        intersection = cv.countNonZero(common)
+        overlap = intersection / (target_area + cv.countNonZero(aligned_mask) - intersection)
+        last_measurements = {"outline_correlation": round(float(score), 3), "mask_iou": round(overlap, 3)}
+        # Affine fitting can absorb shape changes. Require stronger overlap for it.
+        if overlap < (0.89 if motion == cv.MOTION_EUCLIDEAN else 0.92):
+            continue
+
+        interior = cv.erode(common, cv.getStructuringElement(cv.MORPH_ELLIPSE, (13, 13))) > 0
+        if np.count_nonzero(interior) < 1000:
+            continue
+        aligned = cv.warpPerspective(current, transform, size)
+        a = reference[interior].astype(np.float32)
+        b = aligned[interior].astype(np.float32)
+        a_spread = np.percentile(a, 80) - np.percentile(a, 20)
+        b_spread = np.percentile(b, 80) - np.percentile(b, 20)
+        gain = float(np.clip(a_spread / max(b_spread, 1), 0.78, 1.28)) if min(a_spread, b_spread) >= 12 else 1.0
+        offset = float(np.median(a - b))
+        delta = a - gain * (b - np.median(b)) - np.median(a)
+        # Ignore a global exposure shift, then require most of the surface to agree.
+        if abs(offset) <= 42 and np.percentile(np.abs(delta), 82) <= 16:
+            label = "Nesne sınırı" if motion == cv.MOTION_EUCLIDEAN else "Nesne sınırı (afin)"
+            if best is None or overlap > best[0] + 0.025:
+                best = (overlap, transform, label)
+            if overlap >= 0.96:
+                break
+            continue
+        last_measurements["surface_residual_p82"] = round(float(np.percentile(np.abs(delta), 82)), 1)
+    if best is not None:
+        _, transform, label = best
+        return transform, 0, label
+    raise RetakeRequired(message, diagnostics=last_measurements)
+
+
+def register(reference, current, reference_mask, current_mask, *, similarity=False, robust_group=False, support_mask=None):
+    if reference.shape == current.shape and np.array_equal(reference, current):
+        return np.eye(3), 0
+
+    detector = cv.SIFT_create(nfeatures=500 if robust_group else 2200)
+    interior = cv.getStructuringElement(cv.MORPH_ELLIPSE, (9, 9))
+    before_points, before_descriptors = detector.detectAndCompute(
+        reference, cv.erode(reference_mask, interior)
+    )
+    after_points, after_descriptors = detector.detectAndCompute(
+        current, cv.erode(current_mask, interior)
+    )
+    message = "Yeterli güvenilir özellik eşleşmesi bulunamadı."
+    if before_descriptors is None or after_descriptors is None:
+        raise RetakeRequired(message)
+
+    matcher = cv.BFMatcher(cv.NORM_L2)
+    reverse = {match.queryIdx: match.trainIdx for match in matcher.match(before_descriptors, after_descriptors)}
+    good = [
+        best for best, *others in matcher.knnMatch(after_descriptors, before_descriptors, k=2)
+        if others and best.distance < (0.73 if robust_group else 0.76) * others[0].distance
+        and (robust_group or reverse.get(best.trainIdx) == best.queryIdx)
+    ]
+    if len(good) < (24 if robust_group else 7 if similarity else 12):
+        raise RetakeRequired(message)
+
+    source = np.float32([after_points[match.queryIdx].pt for match in good])
+    target = np.float32([before_points[match.trainIdx].pt for match in good])
+    if similarity:
+        partial, consensus = cv.estimateAffinePartial2D(source, target, method=cv.RANSAC, ransacReprojThreshold=3.0)
+        transform = None if partial is None else np.vstack((partial, [0, 0, 1]))
+    else:
+        transform, consensus = cv.findHomography(
+            source, target, cv.USAC_MAGSAC if robust_group else cv.RANSAC, 3.0
+        )
+    if transform is None or consensus is None or not np.isfinite(transform).all():
+        raise RetakeRequired(message)
+    accepted = consensus.ravel().astype(bool)
+    inliers = int(accepted.sum())
+    minimum = 26 if robust_group else 6 if similarity else 10
+    ratio = 0.44 if robust_group else 0.72 if similarity else 0.58
+    if inliers < minimum or inliers / len(good) < ratio:
+        raise RetakeRequired(message)
+
+    for points, mask in ((source, current_mask), (target, reference_mask)):
+        hull_area = cv.contourArea(cv.convexHull(points[accepted]))
+        if hull_area < cv.countNonZero(mask) * (0.11 if similarity or robust_group else 0.075):
+            raise RetakeRequired("Eşleşmeler nesnenin küçük bir bölümünde toplandı.")
+
+    x, y, width, height = cv.boundingRect(current_mask)
+    corners = np.float32([[x, y], [x + width, y], [x + width, y + height], [x, y + height]])
+    projected = cv.perspectiveTransform(corners.reshape(-1, 1, 2), transform)
+    _, _, ref_width, ref_height = cv.boundingRect(reference_mask)
+    area_ratio = cv.contourArea(projected, oriented=True) / (ref_width * ref_height)
+    if not np.isfinite(projected).all() or not cv.isContourConvex(projected) or not 0.45 <= area_ratio <= 1.9:
+        raise RetakeRequired(message)
+    if support_mask is not None:
+        support_hull = cv.convexHull(np.rint(target[accepted]).astype(np.int32))
+        cv.fillConvexPoly(support_mask, support_hull, 255)
+    return transform, inliers
+
+
+def register_almost_identical(reference, current, reference_mask, current_mask):
+    """Recover small shifts in re-encoded, identically framed screenshots."""
+    message = "Ekran görüntülerindeki ortak detaylar yeterince uyuşmadı."
+    if reference.shape != current.shape:
+        raise RetakeRequired(message)
+    x, y, width, height = cv.boundingRect(reference_mask)
+    template = reference[y:y+height, x:x+width]
+    if template.std() < 18:
+        raise RetakeRequired(message)
+    response = cv.matchTemplate(current, template, cv.TM_CCOEFF_NORMED)
+    _, score, _, (u, v) = cv.minMaxLoc(response)
+    if score < .87 or max(abs(u - x), abs(v - y)) > .15 * max(reference.shape):
+        raise RetakeRequired(message)
+    initial = np.float32([[1, 0, x-u], [0, 1, y-v], [0, 0, 1]])
+    size = reference.shape[::-1]
+    moved = cv.warpPerspective(current, initial, size)
+    field = cv.dilate(reference_mask, np.ones((9, 9), np.uint8))
+    try:
+        score, correction = cv.findTransformECC(
+            reference, moved, np.eye(2, 3, dtype=np.float32), cv.MOTION_AFFINE,
+            (cv.TERM_CRITERIA_COUNT | cv.TERM_CRITERIA_EPS, 60, 1e-5), field, 5,
+        )
+    except cv.error as error:
+        raise RetakeRequired(message) from error
+    if not np.isfinite(correction).all() or score < .96:
+        raise RetakeRequired(message)
+    if np.max(np.abs(correction[:, :2] - np.eye(2))) > .07 or np.max(np.abs(correction[:, 2])) > 16:
+        raise RetakeRequired(message)
+    transform = np.vstack((cv.invertAffineTransform(correction), [0, 0, 1])) @ initial
+    warped_mask = cv.warpPerspective(current_mask, transform, size, flags=cv.INTER_NEAREST)
+    common = cv.bitwise_and(reference_mask, warped_mask)
+    valid = cv.erode(common, np.ones((5, 5), np.uint8)) > 0
+    if np.count_nonzero(valid) < 2400:
+        raise RetakeRequired(message)
+    aligned = cv.warpPerspective(current, transform, size)
+    delta = reference[valid].astype(np.float32) - aligned[valid].astype(np.float32)
+    if np.percentile(np.abs(delta - np.median(delta)), 80) > 15:
+        raise RetakeRequired(message)
+    return transform, 0
+
+
+def compact_surface_changes(before, after, valid):
+    # A puncture or crushed patch can be wider than the narrow-ridge filter.
+    # Demand a new local boundary as well as a consistent interior change.
+    residual = before.astype(np.float32) - after.astype(np.float32)
+    residual -= np.median(residual[valid])
+    cutoff = max(19.0, 3.6 * float(np.percentile(np.abs(residual[valid]), 75)))
+    gradient_kernel = cv.getStructuringElement(cv.MORPH_ELLIPSE, (5, 5))
+    old_gradient = cv.morphologyEx(before, cv.MORPH_GRADIENT, gradient_kernel)
+    new_gradient = cv.morphologyEx(after, cv.MORPH_GRADIENT, gradient_kernel)
+    new_boundary = (new_gradient >= 12) & (cv.subtract(new_gradient, old_gradient) >= 6)
+    output = np.zeros_like(after)
+    valid_area = np.count_nonzero(valid)
+    for direction in (1, -1):
+        changed = np.uint8(valid & (direction * residual >= cutoff)) * 255
+        changed = cv.morphologyEx(changed, cv.MORPH_OPEN, np.ones((3, 3), np.uint8))
+        contours, _ = cv.findContours(changed, cv.RETR_EXTERNAL, cv.CHAIN_APPROX_SIMPLE)
+        for contour in contours:
+            area = cv.contourArea(contour)
+            _, _, width, height = cv.boundingRect(contour)
+            if not max(48, valid_area * 0.00055) <= area <= valid_area * 0.065 or min(width, height) < 8:
+                continue
+            perimeter = cv.arcLength(contour, True)
+            polygon = cv.approxPolyDP(contour, 0.035 * perimeter, True)
+            (_, _), (rect_width, rect_height), _ = cv.minAreaRect(contour)
+            if len(polygon) == 4 and area >= 0.80 * rect_width * rect_height:
+                continue
+            boundary = np.zeros_like(after)
+            cv.drawContours(boundary, [contour], -1, 255, 5)
+            boundary = (boundary > 0) & valid
+            if np.count_nonzero(boundary & new_boundary) >= max(18, 0.19 * np.count_nonzero(boundary)):
+                cv.drawContours(output, [contour], -1, 255, cv.FILLED)
+    return output
+
+
+def contour_losses(reference_mask, aligned_mask, before_gray, after_gray, common):
+    # Ignore the thin registration rim and look for localized, deep losses.
+    missing_depth = cv.distanceTransform(cv.bitwise_not(aligned_mask), cv.DIST_L2, 5)
+    loss = np.uint8((reference_mask > 0) & (missing_depth >= 4)) * 255
+    count, labels, stats, _ = cv.connectedComponentsWithStats(loss)
+    mask = np.zeros_like(reference_mask)
+    reference_area = cv.countNonZero(reference_mask)
+    delta = before_gray.astype(np.int16) - after_gray.astype(np.int16)
+    exposure = np.median(delta[common > 0])
+    visible_change = np.abs(delta - exposure) >= 19
+    for number in range(1, count):
+        _, _, width, height, area = stats[number]
+        pixels = labels == number
+        if (min(width, height) >= 7 and max(width, height) <= 4.5 * min(width, height)
+                and max(26, reference_area * 0.00024) <= area <= reference_area * 0.032
+                and float(missing_depth[pixels].max()) >= 6.0
+                and np.count_nonzero(visible_change & pixels) >= 0.57 * area):
+            mask[pixels] = 255
+
+    # A tear can be long and only a few pixels wide. Compare local inward
+    # recesses separately so they do not merge with a perspective-shifted rim.
+    notch_kernel = cv.getStructuringElement(cv.MORPH_ELLIPSE, (29, 29))
+    old_notches = cv.subtract(cv.morphologyEx(reference_mask, cv.MORPH_CLOSE, notch_kernel), reference_mask)
+    new_notches = cv.subtract(cv.morphologyEx(aligned_mask, cv.MORPH_CLOSE, notch_kernel), aligned_mask)
+    known_recess = cv.dilate(old_notches, np.ones((9, 9), np.uint8))
+    new_notches = np.uint8((new_notches > 0) & (reference_mask > 0) & (known_recess == 0))
+    count, labels, stats, _ = cv.connectedComponentsWithStats(new_notches)
+    for number in range(1, count):
+        _, _, width, height, area = stats[number]
+        if max(width, height) < 12 or not max(35, reference_area * 0.00033) <= area <= reference_area * 0.018:
+            continue
+        pixels = labels == number
+        if (np.percentile(missing_depth[pixels], 90) >= 2.0
+                and np.count_nonzero(visible_change & pixels) >= 0.67 * area):
+            mask[pixels] = 255
+    return mask
+
+
+def fine_line_changes(before, after, valid, appearance):
+    """Find new thin ridges at two scales, accounting for small registration offsets."""
+    nearby = cv.getStructuringElement(cv.MORPH_ELLIPSE, (7, 7))
+    response = np.zeros_like(before)
+    for operation in (cv.MORPH_BLACKHAT, cv.MORPH_TOPHAT):
+        for width in (5, 9):
+            kernel = cv.getStructuringElement(cv.MORPH_ELLIPSE, (width, width))
+            previous = cv.morphologyEx(before, operation, kernel)
+            current = cv.morphologyEx(after, operation, kernel)
+            change = cv.subtract(current, cv.dilate(previous, nearby))
+            response = cv.max(response, change)
+    cutoff = max(13, 4 * float(np.percentile(response[valid], 85)))
+    seeds = np.uint8(valid & (appearance == 0) & (response >= cutoff)) * 255
+    joined = cv.morphologyEx(seeds, cv.MORPH_CLOSE, np.ones((3, 3), np.uint8))
+    count, labels, stats, _ = cv.connectedComponentsWithStats(joined)
+    output = np.zeros_like(before)
+    for index in range(1, count):
+        if stats[index, cv.CC_STAT_AREA] < 26:
+            continue
+        pixels = labels == index
+        if np.count_nonzero(pixels & (seeds != 0)) < 24:
+            continue
+        (_, _), (width, height), _ = cv.minAreaRect(cv.findNonZero(np.uint8(pixels)))
+        short, long = sorted((width, height))
+        if 22 <= long and 1 <= short <= 11 and long >= 3.5 * short:
+            output[pixels] = 255
+    return output
+
+
+def describe_findings(grouped, missing, patches, lines):
+    contours, _ = cv.findContours(grouped, cv.RETR_EXTERNAL, cv.CHAIN_APPROX_SIMPLE)
+    findings = []
+    for contour in contours:
+        x, y, width, height = cv.boundingRect(contour)
+        selection = np.zeros((height, width), dtype=np.uint8)
+        cv.drawContours(selection, [contour - np.array([x, y], dtype=np.int32)], -1, 255, cv.FILLED)
+        evidence = []
+        for kind, mask in (("Kenar kaybı", missing), ("Yüzey bozulması", patches), ("İnce çizik veya çatlak", lines)):
+            count = cv.countNonZero(cv.bitwise_and(selection, mask[y:y + height, x:x + width]))
+            evidence.append((kind, count))
+        (_, _), sizes, _ = cv.minAreaRect(contour)
+        short, long = sorted(sizes)
+        kind, pixels = max(evidence, key=lambda item: item[1])
+        if evidence[0][1] >= max(24, pixels * 0.25):
+            kind, pixels = evidence[0]
+        elif long >= 2.8 * max(short, 1) and evidence[2][1] >= max(18, pixels * 0.15):
+            kind, pixels = evidence[2]
+        elif not pixels:
+            kind = "Yerel yapısal değişim"
+        findings.append(Finding(kind, (x, y, width, height), max(1, round(max(sizes))), pixels))
+    paired = sorted(zip(findings, contours), key=lambda item: (item[0].box[1], item[0].box[0]))
+    return tuple(finding for finding, _ in paired), [contour for _, contour in paired]
+
+
+def structural_candidates(before, after, common, analysis_mask):
+    """Find new narrow dark ridges and nearby pairs of displaced edges."""
+    valid = analysis_mask > 0
+    old_pixels = before[valid]
+    new_pixels = after[valid]
+    low_old, high_old = np.percentile(old_pixels, (15, 85))
+    low_new, high_new = np.percentile(new_pixels, (15, 85))
+    gain = np.clip((high_old - low_old) / max(high_new - low_new, 1), 0.75, 1.33)
+    offset = np.median(old_pixels) - gain * np.median(new_pixels)
+    after = np.clip(after.astype(np.float32) * gain + offset, 0, 255).astype(np.uint8)
+    before = cv.bitwise_and(before, before, mask=common)
+    after = cv.bitwise_and(after, after, mask=common)
+    before_smooth = cv.GaussianBlur(before, (5, 5), 0)
+    after_smooth = cv.GaussianBlur(after, (5, 5), 0)
+
+    before_edges = cv.Canny(before_smooth, 34, 85)
+    after_edges = cv.Canny(after_smooth, 34, 85)
+    before_edges[~valid] = 0
+    after_edges[~valid] = 0
+    edge_distance = cv.distanceTransform(cv.bitwise_not(before_edges), cv.DIST_L2, 5)
+    reverse_distance = cv.distanceTransform(cv.bitwise_not(after_edges), cv.DIST_L2, 5)
+    appeared = np.where((after_edges > 0) & (edge_distance >= 3.5), 255, 0).astype(np.uint8)
+    disappeared = np.where((before_edges > 0) & (reverse_distance >= 3.5), 255, 0).astype(np.uint8)
+
+    edge_neighborhood = cv.getStructuringElement(cv.MORPH_ELLIPSE, (17, 17))
+    old_edge_nearby = cv.dilate(disappeared, edge_neighborhood) > 0
+    difference = cv.absdiff(before_smooth, after_smooth)
+    locally_changed = cv.dilate(difference, np.ones((5, 5), np.uint8)) >= 27
+    shifted = (appeared > 0) & old_edge_nearby & locally_changed
+
+    ridge_kernel = cv.getStructuringElement(cv.MORPH_ELLIPSE, (13, 13))
+    dark_before = cv.morphologyEx(before_smooth, cv.MORPH_BLACKHAT, ridge_kernel)
+    dark_after = cv.morphologyEx(after_smooth, cv.MORPH_BLACKHAT, ridge_kernel)
+    new_ridge = (cv.subtract(dark_after, dark_before) >= 24) & (dark_after >= 35)
+    new_ridge &= cv.dilate(appeared, np.ones((7, 7), np.uint8)) > 0
+
+    # Broad one-direction intensity changes are weak structural evidence.
+    # Exclude their borders too, where a sticker can resemble displaced edges.
+    broad_before = cv.GaussianBlur(before_smooth, (0, 0), 5).astype(np.int16)
+    broad_after = cv.GaussianBlur(after_smooth, (0, 0), 5).astype(np.int16)
+    intensity_change = broad_after - broad_before
+    broad_kernel = cv.getStructuringElement(cv.MORPH_ELLIPSE, (17, 17))
+    appearance = np.zeros_like(common)
+    for condition in (intensity_change > 29, intensity_change < -45):
+        patch = np.where(valid & condition, 255, 0).astype(np.uint8)
+        patch = cv.morphologyEx(patch, cv.MORPH_OPEN, broad_kernel)
+        appearance = cv.bitwise_or(appearance, patch)
+    appearance = cv.dilate(appearance, cv.getStructuringElement(cv.MORPH_ELLIPSE, (19, 19)))
+    signals = np.where(valid & (appearance == 0) & (shifted | new_ridge), 255, 0).astype(np.uint8)
+    grouped = cv.morphologyEx(signals, cv.MORPH_CLOSE, np.ones((5, 5), np.uint8))
+    grouped = cv.dilate(grouped, cv.getStructuringElement(cv.MORPH_ELLIPSE, (5, 5)))
+    grouped = cv.bitwise_and(grouped, analysis_mask)
+    count, labels, stats, _ = cv.connectedComponentsWithStats(grouped)
+    marked = np.zeros_like(common)
+    common_area = cv.countNonZero(analysis_mask)
+    for index in range(1, count):
+        _, _, width, height, area = stats[index]
+        if area < max(90, common_area * 0.0016) or max(width, height) < 19:
+            continue
+        region = np.where(labels == index, 255, 0).astype(np.uint8)
+        if cv.countNonZero(cv.bitwise_and(region, signals)) < 24:
+            continue
+        marked[labels == index] = 255
+    patches = compact_surface_changes(before_smooth, after_smooth, valid)
+    fine = fine_line_changes(before_smooth, after_smooth, valid, appearance)
+    lines = cv.bitwise_or(fine, cv.bitwise_and(marked, cv.dilate(np.uint8(new_ridge) * 255, np.ones((5, 5), np.uint8))))
+    marked = cv.bitwise_and(cv.bitwise_or(cv.bitwise_or(marked, patches), fine), analysis_mask)
+    if cv.countNonZero(marked) / common_area > 0.14:
+        raise RetakeRequired("Yüzeyin büyük bölümü değişmiş görünüyor. Işık farkı ile yaygın fiziksel değişim otomatik olarak ayrılamadı.")
+    return marked, patches, lines
+
+
+def explains_local_shift(before, after, finding) -> bool:
+    """Detect a shifted copy of existing texture without warping the object."""
+    if finding.kind == "Kenar kaybı":
+        return False
+    x, y, w, h = finding.box
+    context, search_radius = 17, 25
+    left, top, right, bottom = x - context, y - context, x + w + context, y + h + context
+    height, width = before.shape
+    if min(left, top) < search_radius or right + search_radius > width or bottom + search_radius > height:
+        return False
+    template = before[top:bottom, left:right]
+    if template.std() < 7:
+        return False
+    radius = search_radius
+    search = after[top-radius:bottom+radius, left-radius:right+radius]
+    similarity = cv.matchTemplate(search, template, cv.TM_CCOEFF_NORMED)
+    _, score, _, (sx, sy) = cv.minMaxLoc(similarity)
+    dx, dy = sx - radius, sy - radius
+    if score < 0.85 or score - similarity[radius, radius] < 0.20 or max(abs(dx), abs(dy)) < 5:
+        return False
+    reference = before[y:y+h, x:x+w].astype(np.float32)
+    zero = reference - after[y:y+h, x:x+w]
+    shifted = reference - after[y+dy:y+dy+h, x+dx:x+dx+w]
+    error = float(np.percentile(np.abs(zero - np.median(zero)), 85))
+    local = float(np.percentile(np.abs(shifted - np.median(shifted)), 85))
+    return error >= 24 and local <= min(37, 0.65 * error)
+
+
+OVERLAY_KIND = "Örtülme veya ek malzeme"
+
+
+def overlay_candidates(before, after, reference_mask, aligned_mask, common, limited):
+    """Look for small new chromatic material on otherwise uncolored surfaces."""
+    old, new = [cv.cvtColor(image, cv.COLOR_BGR2LAB).astype(np.float32) for image in (before, after)]
+    old_chroma = np.linalg.norm(old[:, :, 1:] - 128, axis=2)
+    new_chroma = np.linalg.norm(new[:, :, 1:] - 128, axis=2)
+    neighborhood = cv.getStructuringElement(cv.MORPH_ELLIPSE, (15, 15))
+    old_color_nearby = cv.dilate(old_chroma, neighborhood)
+    bright_surface = cv.blur(new[:, :, 0], (19, 19))
+    near_object = cv.dilate(reference_mask, cv.getStructuringElement(cv.MORPH_ELLIPSE, (43, 43)))
+    supported = common if limited else cv.bitwise_and(aligned_mask, near_object)
+    seeds = (supported > 0) & (new_chroma >= 17) & (new_chroma - old_color_nearby >= 9) & (bright_surface >= 140)
+    count, labels, stats, _ = cv.connectedComponentsWithStats(np.uint8(seeds))
+    height, width = common.shape
+    results = []
+    object_area = cv.countNonZero(reference_mask)
+    for number in range(1, count):
+        x, y, w, h, pixels = map(int, stats[number])
+        if not 8 <= pixels <= min(340, object_area * .007) or min(w, h) < 2:
+            continue
+        pad = max(10, min(23, round(.06 * np.sqrt(object_area))))
+        left, top, right, bottom = max(0, x-pad), max(0, y-pad), min(width, x+w+pad), min(height, y+h+pad)
+        box = (left, top, right-left, bottom-top)
+        chroma = np.median(new[labels == number, 1:] - 128, axis=0)
+        results.append(Finding(OVERLAY_KIND, box, max(w, h), pixels, tuple(map(float, chroma))))
+    return tuple(results)
+
+
+def marked_cover_candidate(before, after, reference_mask, aligned_mask):
+    """Find a compact band of newly visible blue/purple ink on a light surface."""
+    old, new = [cv.cvtColor(image, cv.COLOR_BGR2LAB).astype(np.int16) for image in (before, after)]
+    nearby_blue = cv.erode(old[:, :, 2], np.ones((5, 5), np.uint8))
+    seed = ((new[:, :, 2] <= 126) & (new[:, :, 0] >= 100)
+            & (nearby_blue - new[:, :, 2] > 5)
+            & (reference_mask > 0) & (aligned_mask > 0))
+    _, _, subject_width, subject_height = cv.boundingRect(reference_mask)
+    kernel = (max(7, round(subject_width * .042)) | 1, 5)
+    joined = cv.morphologyEx(np.uint8(seed), cv.MORPH_CLOSE, np.ones(kernel[::-1], np.uint8))
+    count, labels, stats, _ = cv.connectedComponentsWithStats(joined)
+    candidates = []
+    for index in range(1, count):
+        x, y, w, h, _ = map(int, stats[index])
+        if not max(18, subject_width * .045) <= w <= subject_width * .28 or w < 2.5 * h:
+            continue
+        evidence = (labels == index) & seed
+        pixels = int(evidence.sum())
+        if pixels < max(35, w * .9):
+            continue
+        # The ink anchors a conservative exclusion area on the surrounding material.
+        dx, dy = round(subject_width * .11), round(subject_height * .14)
+        height, width = reference_mask.shape
+        left, top = max(0, x - dx), max(0, y - dy)
+        right, bottom = min(width, x + w + dx), min(height, y + h + dy)
+        chroma = np.median(new[evidence, 1:] - 128, axis=0)
+        candidates.append(Finding(OVERLAY_KIND, (left, top, right-left, bottom-top),
+                                  w, pixels, tuple(map(float, chroma))))
+    return max(candidates, key=lambda finding: finding.evidence_pixels, default=None)
+
+
+def capture_measurements(gray: np.ndarray, mask: np.ndarray | None = None) -> dict:
+    height, width = gray.shape
+    usable = cv.erode(mask, np.ones((5, 5), np.uint8)) > 0 if mask is not None else None
+    pixels = gray[usable] if usable is not None and np.any(usable) else gray.ravel()
+    laplacian = cv.Laplacian(gray, cv.CV_32F)
+    focus = laplacian[usable] if usable is not None and np.any(usable) else laplacian
+    return {
+        "analysis_size": [width, height],
+        "measured_region": "foreground" if usable is not None and np.any(usable) else "frame",
+        "sharpness_laplacian_variance": round(float(np.var(focus)), 2),
+        "dark_percent": round(float(100 * np.mean(pixels <= 12)), 2),
+        "bright_percent": round(float(100 * np.mean(pixels >= 245)), 2),
+    }
+
+
+def compare_photos(reference: np.ndarray, current: np.ndarray, *, inspect_overlays=False) -> Comparison:
+    original_reference, original_current = reference, current
+    reference, current = trim_black_bars(reference), trim_black_bars(current)
+    bars_removed = {"before": reference.shape != original_reference.shape,
+                    "after": current.shape != original_current.shape}
+    reference, current = resize_for_analysis(reference), resize_for_analysis(current)
+    before_gray = cv.cvtColor(reference, cv.COLOR_BGR2GRAY)
+    after_gray = cv.cvtColor(current, cv.COLOR_BGR2GRAY)
+    diagnostics = {
+        "captures": {"before": capture_measurements(before_gray), "after": capture_measurements(after_gray)},
+        "attempts": [],
+        "black_bars_removed": bars_removed,
+    }
+    try:
+        reference_mask = foreground_mask(reference)
+    except RetakeRequired as error:
+        raise RetakeRequired(f"Önce fotoğrafı: {error}", side="before", code="foreground", diagnostics=diagnostics) from error
+    diagnostics["captures"]["before"] = capture_measurements(before_gray, reference_mask)
+    if np.array_equal(reference, current):
+        current_mask = reference_mask
+    else:
+        try:
+            current_mask = foreground_mask(current)
+        except RetakeRequired as error:
+            raise RetakeRequired(f"Sonra fotoğrafı: {error}", code="foreground", diagnostics=diagnostics) from error
+    diagnostics["captures"]["after"] = capture_measurements(after_gray, current_mask)
+    height, width = reference.shape[:2]
+    size = (width, height)
+    ref_area = cv.countNonZero(reference_mask)
+    cur_area = cv.countNonZero(current_mask)
+    diagnostics.update(
+        foreground_before_percent=round(100 * ref_area / reference_mask.size, 2),
+        foreground_after_percent=round(100 * cur_area / current_mask.size, 2),
+    )
+    methods = ("Özellik eşleştirme", "Özellik eşleştirme (benzerlik)", "Özellik eşleştirme (sağlam küme)", "Nesne sınırı")
+    if all(bars_removed.values()):
+        methods += ("Ekran görüntüsü hizalaması",)
+    for method in methods:
+        attempt = {"method": method}
+        diagnostics["attempts"].append(attempt)
+        support = np.zeros_like(reference_mask) if method.endswith("(sağlam küme)") else None
+        try:
+            if method == "Nesne sınırı":
+                transform, inliers, alignment = register_outline(before_gray, after_gray, reference_mask, current_mask)
+            elif method == "Ekran görüntüsü hizalaması":
+                transform, inliers = register_almost_identical(before_gray, after_gray, reference_mask, current_mask)
+                alignment = method
+            else:
+                transform, inliers = register(
+                    before_gray, after_gray, reference_mask, current_mask,
+                    similarity=method.endswith("(benzerlik)"), robust_group=support is not None, support_mask=support,
+                )
+                alignment = method
+        except RetakeRequired as error:
+            attempt.update(status="rejected", reason=str(error), **error.diagnostics)
+            continue
+        aligned_mask = cv.warpPerspective(current_mask, transform, size, flags=cv.INTER_NEAREST)
+        common = cv.bitwise_and(reference_mask, aligned_mask)
+        intersection = cv.countNonZero(common)
+        aligned_area = cv.countNonZero(aligned_mask)
+        overlap = intersection / (ref_area + aligned_area - intersection)
+        coverage = intersection / max(ref_area, aligned_area)
+        containment = intersection / max(1, min(ref_area, aligned_area))
+        attempt.update(mask_iou=round(overlap, 3), common_coverage=round(coverage, 3),
+                       smaller_mask_coverage=round(containment, 3), matching_inliers=inliers)
+        required_iou = 0.75 if method.endswith("(benzerlik)") else 0.55
+        limited = overlap < required_iou or coverage < 0.65
+        # When one segmentation spills or loses a part, require strong feature
+        # support and near-containment before examining only the shared area.
+        screenshot = method == "Ekran görüntüsü hizalaması"
+        enough_local = (inliers >= 20 or screenshot) and containment >= .88 and coverage >= .50
+        if limited and not enough_local:
+            attempt.update(status="rejected", reason="Ortak nesne alanı yetersiz.")
+            continue
+        limited = limited or screenshot
+        if support is not None:
+            common = cv.bitwise_and(common, support)
+            if cv.countNonZero(common) < max(2800, 0.12 * ref_area):
+                attempt.update(status="rejected", reason="Yerel eşleşme alanı küçük.")
+                continue
+            limited = True
+            coverage = cv.countNonZero(common) / max(ref_area, aligned_area)
+            attempt["inspected_coverage"] = round(coverage, 3)
+        attempt["status"] = "partial" if limited else "accepted"
+        aligned = cv.warpPerspective(current, transform, size)
+        break
+    else:
+        raise RetakeRequired(
+            "Fotoğraflarda yeterli ortak ve güvenilir hizalama bulunamadı.",
+            code="alignment", diagnostics=diagnostics,
+        )
+
+    safe = cv.erode(common, cv.getStructuringElement(cv.MORPH_ELLIPSE, (13, 13)))
+    if cv.countNonZero(safe) < 1600:
+        raise RetakeRequired("İncelenebilen ortak alan çok küçük.", code="small_surface", diagnostics=diagnostics)
+    aligned_gray = cv.cvtColor(aligned, cv.COLOR_BGR2GRAY)
+    try:
+        marked, patches, lines = structural_candidates(before_gray, aligned_gray, common, safe)
+    except RetakeRequired as error:
+        raise RetakeRequired(str(error), code="widespread_difference", diagnostics=diagnostics) from error
+    missing = np.zeros_like(common) if limited else contour_losses(
+        reference_mask, aligned_mask, before_gray, aligned_gray, common
+    )
+    findings = cv.bitwise_or(marked, missing)
+    grouped = cv.morphologyEx(findings, cv.MORPH_CLOSE, cv.getStructuringElement(cv.MORPH_ELLIPSE, (13, 13)))
+    findings, contours = describe_findings(grouped, missing, patches, lines)
+    rejected = 0
+    if inliers and coverage < 0.95:
+        accepted = []
+        for finding, contour in zip(findings, contours):
+            if explains_local_shift(before_gray, aligned_gray, finding):
+                rejected += 1
+                cv.drawContours(marked, [contour], -1, 0, cv.FILLED)
+            else:
+                accepted.append((finding, contour))
+        findings = tuple(finding for finding, _ in accepted)
+        contours = [contour for _, contour in accepted]
+    diagnostics["local_shift_filtered_regions"] = rejected
+    only_common = cv.bitwise_and(aligned, aligned, mask=common)
+    visible = common if limited else cv.bitwise_or(aligned_mask, missing)
+    unmarked = cv.bitwise_and(aligned, aligned, mask=visible)
+    overlay = unmarked.copy()
+    cv.drawContours(overlay, contours, -1, (35, 80, 255), 2)
+    if inspect_overlays:
+        cover = marked_cover_candidate(reference, aligned, reference_mask, aligned_mask)
+        if cover is not None:
+            diagnostics["marked_cover_box"] = cover.box
+            findings = findings + (cover,)
+        else:
+            findings = findings + overlay_candidates(reference, aligned, reference_mask, aligned_mask, common, limited)
+    return Comparison(only_common, overlay, coverage, len(findings),
+                      100 * cv.countNonZero(marked) / cv.countNonZero(safe), inliers, alignment, diagnostics, limited,
+                      findings, cv.bitwise_and(reference, reference, mask=reference_mask), unmarked)
