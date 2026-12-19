@@ -1,19 +1,69 @@
 # Eşya Durum Denetimi
 
-Gönderim ve teslim görüntülerinde eşyanın görünen durumunu karşılaştıran Görüntü İşleme dersi projesi.
+Görüntü İşleme dersi için Python, OpenCV ve Streamlit prototipi. Gönderim ve teslim sırasında fotoğraflı kanıt kaydı oluşturur. Karşılaştırmayı aynı ürün yüzeyinin iki çekimde örtüşen bölümüne sınırlar.
 
-## Çalıştır
+## Windows ve VS Code
+
+Proje klasörünü VS Code'da aç. İlk kurulum ve çalıştırma için terminalde şunları çalıştır:
 
 ```powershell
 py -3 -m pip install -r requirements.txt
-py -3 -m streamlit run app.py
+py -3 -m streamlit run app.py --server.address 127.0.0.1 --server.port 8501
 ```
 
-## Bu sürümde
+Sonraki başlatmalarda ikinci komut yeterli. Tarayıcıda [http://127.0.0.1:8501](http://127.0.0.1:8501) adresini aç. 8501 üzerinde aynı proje çalışıyorsa sayfayı yenile veya o işlemi aynı komutla yeniden başlat.
 
-Fotoğraf karşılaştırması iki çekimi hizalar ve ortak nesne yüzeyindeki olası farklılıkları gösterir. Kamera veya JPG/PNG yükleme seçeneğini kullan.
+## Video ile inceleme
 
-Kamera çekimlerinden imzalı ZIP oluşturabilir ve paketin bütünlüğünü Kanıt doğrula ekranında inceleyebilirsin.
+- **Video ile incele** ekranına önce ve sonra videolarını yükle, ardından **Videoları incele** düğmesine bas.
+- Her klip için 6–12 saniye önerilir. Sınır 20 saniye ve 24 MB. MP4/H.264 en uyumlu seçenektir.
+- Yazılım en çok dokuz örnek kare alır. Bulanık veya nesnesi kadraj kenarına çok yakın olan kareleri ayırır ve en fazla üç güvenilir kare çiftini gösterir.
+- Video incelemesi olası örtülmeyi ayrı işaretler. Ana sonuç birden fazla kare çiftinde aynı bölgede doğrulanan sinyalleri gösterir. Turkuaz işaret olası örtülmeyi gösterir. Örtünün altında ve çekimde görünmeyen yüzeyler değerlendirme dışındadır. Örtülme görülen karelerdeki farklar, örtülme sinyali olmayan başka bir kare çiftiyle desteklenmedikçe hasar adayı olarak gösterilmez. Kırpılmamış kareler sonuç ekranında açılabilir.
+
+## Ürün türü
+
+MobileNetV2 laptopta çalışır ve desteklenen ürünler için tür önerir. Fare, klavye, telefon, kutu, şişe gibi profiller kontrol noktalarını ve bulguların yerleşimini gösterir. Ürün türü ve kontrol noktaları bölümünden profili değiştirebilirsin. Kulaklık ve peçete gibi ürünler elle de seçilebilir. Kaba görüntü bölgeleri bir parçanın kesin olarak görüldüğünü göstermez. Sağlamlık kararı için OpenCV'nin yapısal bulguları ve asıl görüntüler incelenir.
+
+Model kaynağı [OpenCV Zoo MobileNetV2](https://huggingface.co/opencv/image_classification_mobilenet). Model lisansı `models/LICENSE-MOBILENET.txt` dosyasındadır. Paketlenen modelin SHA-256 özeti `c0c3f76d93fa3fd6580652a45618618a220fced18babf65774ed169de0432ad5` değeridir. Web klavye kontrolü [Joe lope, Wikimedia Commons](https://commons.wikimedia.org/wiki/File:Computer_keyboard.jpg), CC BY-SA 4.0. Bu fotoğraf dağıtım paketine eklenmedi.
+
+## 3 dakikalık demo
+
+1. **Kanıt oluştur.** Eşya veya ilan referansını yaz ve çekim aşamasını seç. Genel görünüm, Üst, Alt, Yan, Ön veya Arka seçeneklerinden birini seçip çek. Bir çekimle paket oluşturabilir, toplam altı farklı görünüm kaydedebilirsin.
+2. **Kanıt doğrula.** ZIP’i aynı sunucuya yükleyip fotoğrafların bütünlüğünü, kayıt zamanlarını ve görünümleri incele.
+3. **Önce / sonra karşılaştır.** Kamera ile çek, JPG/PNG yükle veya imzalı kanıt ZIP’inden bir görünüm seç. İki çekimde de aynı yüzü göster. Her fotoğraf en fazla 8 MB olabilir.
+4. İşaretli sonucu ekranda incele. **Hizalama ayrıntıları** bölümünde karşılaştırılan ortak alanı görebilirsin.
+
+## Dosyalar ve testler
+
+- `app.py` mobil kullanıcı arayüzünü ve oturum akışını yürütür.
+- `video_analysis.py` videoyu yerelde çözer ve eşleşen ürün karelerini seçer.
+- `product_recognition.py` hazır modeli çalıştırır ve ürün profillerini içerir.
+- `vision.py` GrabCut ile nesneyi ayırır. SIFT/RANSAC ile hizalar ve az dokulu yüzeylerde sınır hizalamasını dener. Yalnız ortak alanda yapısal değişim adayları üretir.
+- `evidence.py` kamera JPEG'lerini işlenmeden saklayan ZIP, UTC kabul zamanları, SHA-256 fotoğraf özetleri ve HMAC-SHA256 kayıt doğrulaması üretir.
+- `test_inspection.py` yapay görüntü, paket bütünlüğü ve Streamlit regresyonlarını test eder.
+
+```powershell
+py -3 -m unittest -v test_inspection
+```
+
+## Karşılaştırma sonucu
+
+- Uygulama sırasıyla özellik tabanlı perspektif, daha kısıtlı özellik hizalaması ve nesne sınırına dayalı hizalamayı dener. Yeterli eşleşme varsa maske uyuşmazlığında yalnızca güvenilir ortak yüzeyi inceleyebilir. Kısmi sonuçta kenar kaybı değerlendirilmez.
+- Otomatik sonuç belirsizse nedeni ve iki çekimi ekranda inceleyebilirsin.
+- Regresyon seti düz kutu, perspektif değişimi, maske taşması, peçetede delik ve kenar yırtığı, kulaklık biçimi, etiket ve gölge, farklı nesne, aynı dosyanın tekrarı ve yerel dosya yükleme senaryolarını kapsar.
+
+## Yapısal bulgular
+
+- Geniş yüzey bozulmaları, çok ölçekli ince çizikler ve kenar kaybı ayrı sinyallerden çıkarılır. Kenar kaybında maske değişiminin yanı sıra asıl fotoğraflarda görülebilen yerel bir değişim aranır.
+- **Yakın planda incele** menüsü bulguyu seçerek iki hizalanmış görüntüde aynı bölgeyi büyütür. Piksel boyutu yaklaşık görüntü ölçüsüdür.
+- Web kontrolünde MVTec AD'nin Defect Spectrum kopyasından şişe, metal somun ve vida görüntüleri kullanıldı. Aynı görüntünün açı/ışık dönüşümlerinde beş örnekte sıfır yeni bulgu, vida fotoğrafına eklenen kontrollü ince çizikte bir bulgu gözlendi. Üç ayrı örnek eşleştirmesi belirsiz çıktı. Tam çekim süresini veya genel doğruluğu ölçmez.
+- [MVTec AD veri seti ve ticari olmayan kullanım koşulları](https://www.mvtec.com/research-teaching/datasets/mvtec-ad) · [Defect Spectrum](https://huggingface.co/datasets/DefectSpectrum/Defect_Spectrum) · [OpenCV morfoloji](https://docs.opencv.org/4.x/d9/d61/tutorial_py_morphological_ops.html)
+
+## Sonuç nasıl yorumlanır?
+
+Eşyanın bütün karelerde aynı olup olmadığı görsel incelemeyle değerlendirilir. Kamera görüntüsündeki bir ekran, sanal kamera veya fiziksel sahne değişimi bu prototiple kesin ayırt edilemez. Sunucu zamanı, fotoğrafın oturuma kabul zamanıdır. İmza, aynı sunucunun oluşturduğu kayıt ile dosyaların sonradan uyuşup uyuşmadığını gösterir. Alıcı doğrulama için güvenilen aynı sunucuyu kullanır. `.private/evidence.sqlite3` ilk paket hazırlanırken oluşturulur. Anahtar dosyasını paylaşma. Kaybedildiğinde önceki paketler bu kurulumda doğrulanamaz.
+
+Yüzde, fiziksel hasarın boyutunu veya güven olasılığını göstermez. İşaretlenen piksellerin incelenen ortak maske içindeki oranıdır. Güçlü yansıma, düşük doku, başka bir yüz veya önemli 3B açı değişimi değerlendirmeyi zayıflatabilir. Orijinal çekimler karşılaştırma maskesinin dışında kalan alanları incelemek için kullanılabilir. Prototip, proje çekimleri ve sentetik örneklerle kontrol edildi. Bu denemeler genel bir doğruluk oranı vermez.
 
 ## Sentetik demo
 
@@ -24,3 +74,8 @@ Bu iki görsel programla üretildi. İlk kare sağlam bir yüzeyi, ikinci kareye
 | ![Çizgisiz sentetik yüzey](demo-once.png) | ![Sentetik çizik eklenmiş yüzey](demo-sonra.png) |
 
 Önce fotoğrafının kaynağı olarak **Fotoğraf yükle** seç ve `demo-once.png` dosyasını aç. **Sonra çekimine geç** düğmesine bas. Sonra fotoğrafı olarak `demo-sonra.png` dosyasını yükle ve **Ortak alanı analiz et** düğmesine bas. Beklenen bulgu **İnce çizik veya çatlak adayı**.
+
+## Resimli proje tanitimi
+
+[Proje tanıtımı ve örnek analizler (PDF)](Esya-Durum-Denetimi-Tanitim.pdf)
+

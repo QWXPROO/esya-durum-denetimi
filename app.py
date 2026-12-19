@@ -1,5 +1,6 @@
 """Mobile evidence capture and before/after surface inspection."""
 
+from dataclasses import asdict
 from hashlib import sha256
 from io import BytesIO
 from urllib.parse import urlsplit
@@ -12,6 +13,8 @@ from PIL import Image
 import streamlit as st
 
 import evidence
+from product_recognition import PROFILES, agree_on_product, finding_zones, recognize_video_product
+from video_analysis import MAX_VIDEO_MB, VIDEO_EXTENSIONS, review_videos, sample_video
 from vision import OVERLAY_KIND, RetakeRequired, compare_photos, decode_photo
 
 
@@ -263,6 +266,10 @@ def analyze_pair(before, after) -> None:
                 except ValueError as error:
                     raise RetakeRequired(str(error), side=side, code="invalid_photo") from error
             result = compare_photos(*inputs)
+            product = agree_on_product(*inputs)
+            if product:
+                result.diagnostics["product"] = asdict(product)
+                result.diagnostics["product_zones"] = finding_zones(result.before_view, result.findings, product.name)
         st.session_state.comparison = (result, None)
     except (ValueError, cv2.error) as error:
         message = "Görüntü işlenemedi. İki çekimin de netliğini kontrol et." if isinstance(error, cv2.error) else str(error)
@@ -286,7 +293,10 @@ def show_inconclusive(issue, photos) -> None:
                 st.image(photo, caption=label, alt=f"Elle inceleme için {label.lower()} fotoğrafı")
 
 
-def show_comparison(result) -> None:
+def show_comparison(result, *, profile=None, ui_key="photo") -> None:
+    prediction = result.diagnostics.get("product")
+    if profile is None:
+        profile = show_product(prediction, ui_key)
     filtered = result.diagnostics.get("local_shift_filtered_regions", 0)
     if filtered:
         st.info(f"{filtered} bölgede mevcut desenin açıyla yer değiştirdiği görüldü.")
@@ -307,8 +317,12 @@ def show_comparison(result) -> None:
         alt=f"Nesnede işaretlenen {result.region_count} inceleme bulgusu.",
     )
     if findings:
-        labels = ["Bulgu seç"] + [f"{i}. {finding.kind} adayı" for i, finding in enumerate(findings, 1)]
-        selected = st.selectbox("Yakın planda incele", labels, key="finding_photo")
+        zones = finding_zones(result.before_view, findings, profile)
+        labels = ["Bulgu seç"] + [
+            f"{i}. {finding.kind} adayı" + (f" · {zones[i - 1]['zone']}" if profile in PROFILES and i <= len(zones) else "")
+            for i, finding in enumerate(findings, 1)
+        ]
+        selected = st.selectbox("Yakın planda incele", labels, key=f"finding_{ui_key}")
         if selected != labels[0]:
             finding = findings[labels.index(selected) - 1]
             x, y, w, h = finding.box
@@ -321,6 +335,97 @@ def show_comparison(result) -> None:
     with st.expander("Hizalama ayrıntıları"):
         st.caption(f"{result.alignment} · Ortak görünüm %{result.coverage * 100:.1f}")
         st.image(result.common_view, channels="BGR", alt="İki çekimin karşılaştırıldığı ortak nesne yüzeyi")
+
+
+def show_product(prediction, ui_key: str) -> str:
+    profile = prediction["name"] if prediction else "Genel ürün"
+    if prediction:
+        st.caption(f"Önerilen ürün türü · {profile}")
+    with st.expander("Ürün türü ve kontrol noktaları"):
+        options = ("Genel ürün", *PROFILES)
+        profile = st.selectbox("Ürün türü", options, index=options.index(profile), key=f"profile_{ui_key}_{profile}")
+        if profile in PROFILES:
+            st.write(PROFILES[profile])
+        else:
+            st.write("Gövdeyi, köşeleri ve bağlantı noktalarını farklı açılardan gözden geçir.")
+    return profile
+
+
+def video_input(label: str, key: str):
+    return st.file_uploader(
+        label, type=VIDEO_EXTENSIONS, key=f"video_capture_{key}", max_upload_size=MAX_VIDEO_MB,
+        help="Her aşama için kısa bir video dosyası yükle.",
+    )
+
+
+def examine_videos(first, second, key: str) -> None:
+    if first is None or second is None:
+        return
+    identity = tuple(sha256(clip[0]).digest() for clip in (first, second))
+    state_key = f"video_review_{key}"
+    if st.button("Videoları incele", key=f"video_analyze_{key}", type="primary", width="stretch"):
+        with st.spinner("Net kareler seçiliyor ve benzer yüzler eşleştiriliyor…"):
+            try:
+                if identity[0] == identity[1]:
+                    raise ValueError("İki dosya aynı videoya ait.")
+                review = review_videos(sample_video(*first), sample_video(*second))
+                product = recognize_video_product(review.before_frames, review.after_frames)
+                st.session_state[state_key] = (identity, review, asdict(product) if product else None, None)
+            except (ValueError, cv2.error) as error:
+                message = str(error) if isinstance(error, ValueError) else "Video işlenemedi. Kısa bir MP4 çekimini dene."
+                st.session_state[state_key] = (identity, None, None, message)
+    saved = st.session_state.get(state_key)
+    if saved is None or saved[0] != identity:
+        return
+    _, review, prediction, message = saved
+    if message:
+        st.warning(message)
+        return
+    profile = show_product(prediction, f"video_{key}")
+    excluded_frames = getattr(review, "excluded_frames", [])
+    if excluded_frames:
+        st.caption(f"Kadraj kenarına çok yakın {len(excluded_frames)} kare değerlendirme dışında.")
+    if not review.views:
+        if review.attempted_pairs == 0 and excluded_frames:
+            st.warning("Ürünün tamamının kadrajda olduğu kareler gerekiyor.")
+        else:
+            st.warning("İki videoda güvenilir biçimde eşleşen görünüm bulunamadı.")
+        with st.expander("Örnek kareleri incele"):
+            for column, label, frames in zip(
+                st.columns(2), ("Önce", "Sonra"), (review.before_frames, review.after_frames),
+            ):
+                frame = max(frames, key=lambda item: item.sharpness)
+                column.image(frame.image, channels="BGR", caption=label,
+                             alt=f"{label} videosundan seçilen en net örnek kare.")
+    else:
+        st.caption(f"{len(review.views)} kare çifti incelendi. Görüntüde kapalı kalan yüzler değerlendirilemez.")
+        labels = [f"{i}. Kare çifti · {view.before.second:.1f} sn / {view.after.second:.1f} sn"
+                  for i, view in enumerate(review.views, 1)]
+        selected = st.selectbox("İncelenen kare çifti", labels, key=f"video_view_{key}")
+        index = labels.index(selected)
+        view = review.views[index]
+        unconfirmed = getattr(view, "unconfirmed", ())
+        if unconfirmed:
+            st.caption("Örtülme veya açı farkından güvenle ayrılamayan değişimler değerlendirme dışında.")
+        show_comparison(view.result, profile=profile, ui_key=f"video_{key}_{index}")
+        with st.expander("Kırpılmamış kareleri gör"):
+            left, right = st.columns(2)
+            left.image(view.before.image, channels="BGR", caption="Önce",
+                       alt="Önce videosundan seçilen karede ürünün görünen tamamı")
+            right.image(view.after.image, channels="BGR", caption="Sonra",
+                        alt="Sonra videosundan seçilen karede ürün ve görünen örtü")
+
+
+def video_page() -> None:
+    st.subheader("Video ile önce / sonra")
+    st.caption("Her aşama için 6–12 saniye çek. Ürünü yavaşça çevir, bağlantı noktalarında bir an dur.")
+    before = video_input("Önce videosu", "standalone_before")
+    after = video_input("Sonra videosu", "standalone_after")
+    examine_videos(
+        (before.getvalue(), before.name) if before is not None else None,
+        (after.getvalue(), after.name) if after is not None else None,
+        "standalone",
+    )
 
 
 def show_camera_access_hint() -> None:
@@ -347,14 +452,16 @@ st.html(
     unsafe_allow_javascript=True,
 )
 st.title("Eşya Durum Denetimi")
-mode = st.radio("İşlem", ("Kanıt oluştur", "Önce / sonra karşılaştır", "Kanıt doğrula"), horizontal=True)
+mode = st.radio("İşlem", ("Kanıt oluştur", "Önce / sonra karşılaştır", "Video ile incele", "Kanıt doğrula"), horizontal=True)
 if mode == "Kanıt oluştur":
     show_camera_access_hint()
     capture_evidence()
 elif mode == "Önce / sonra karşılaştır":
     show_camera_access_hint()
     compare()
-
+elif mode == "Video ile incele":
+    show_camera_access_hint()
+    video_page()
 else:
     st.subheader("Kanıt paketini doğrula")
     st.caption("Bu sunucunun imzaladığı ZIP paketinin kayıt ve fotoğraf bütünlüğünü kontrol et.")
