@@ -13,6 +13,8 @@ py -3 -m streamlit run app.py
 
 Fotoğraf karşılaştırması iki çekimi hizalar ve ortak nesne yüzeyindeki olası farklılıkları gösterir. Kamera veya JPG/PNG yükleme seçeneğini kullan.
 
+Kamera çekimlerinden imzalı ZIP oluşturabilir ve paketin bütünlüğünü Kanıt doğrula ekranında inceleyebilirsin.
+
 ## Sentetik demo
 
 Bu iki görsel programla üretildi. İlk kare sağlam bir yüzeyi, ikinci kareye eklenen çizgi ise kontrollü bir yapısal değişimi temsil eder.

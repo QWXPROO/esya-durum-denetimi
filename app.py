@@ -1,22 +1,158 @@
 """Mobile evidence capture and before/after surface inspection."""
 
+from hashlib import sha256
 from io import BytesIO
 from urllib.parse import urlsplit
+from uuid import uuid4
+import sqlite3
 
 import cv2
 import numpy as np
 from PIL import Image
 import streamlit as st
 
+import evidence
 from vision import OVERLAY_KIND, RetakeRequired, compare_photos, decode_photo
 
 
-MAX_PHOTO_BYTES = 8 * 1024 * 1024
+def start_record(item: str, stage: str) -> None:
+    st.session_state.record = {
+        "flow_version": 3,
+        "id": uuid4().hex,
+        "item": item,
+        "stage": stage,
+        "shots": [],
+        "revision": 0,
+        "package": None,
+        "taking_photo": True,
+    }
+
+
+def capture_evidence() -> None:
+    st.subheader("Kamera ile kanıt oluştur")
+    record = st.session_state.get("record")
+    if record is not None and record.get("flow_version") != 3:
+        record["shots"] = [
+            evidence.Shot(shot.view, shot.accepted_at, shot.jpeg)
+            for shot in record["shots"] if shot.view in evidence.CAPTURE_VIEWS
+        ]
+        record.pop("challenge", None)
+        record["flow_version"] = 3
+        record["revision"] += 1
+        if not record["shots"] and record["package"] is None:
+            record["taking_photo"] = True
+    if record is None:
+        with st.form("create_record"):
+            item = st.text_input("Eşya adı veya ilan referansı", max_chars=80)
+            stage = st.selectbox("Çekim aşaması", evidence.STAGES)
+            submitted = st.form_submit_button("Çekim oturumunu başlat", type="primary")
+        if submitted:
+            if item.strip():
+                start_record(item.strip(), stage)
+                st.rerun()
+            st.warning("Eşya adını veya ilan referansını yaz.")
+        return
+
+    st.text(record["item"])
+    shots = record["shots"]
+    st.caption(f'{record["stage"]} · {len(shots)} / {evidence.MAX_SHOTS} çekim')
+    if record["taking_photo"]:
+        capture_shot(record)
+        if (shots or record["package"] is not None) and st.button("Pakete dön", key="cancel_shot", type="tertiary"):
+            record["taking_photo"] = False
+            st.rerun()
+    else:
+        show_package_controls(record)
+        if len(shots) < evidence.MAX_SHOTS and st.button("Başka açı çek", key="add_angle"):
+            record["revision"] += 1
+            record["taking_photo"] = True
+            st.rerun()
+    if st.button("Yeni oturum", key="restart_record", type="tertiary"):
+        del st.session_state.record
+        st.rerun()
+
+
+def capture_shot(record: dict) -> None:
+    st.markdown("#### Eşya fotoğrafı")
+    st.caption("Bir görünüm seçip eşyanın o yüzünü net çek.")
+    revision = f'{record["id"]}_{record["revision"]}'
+    used_views = {shot.view for shot in record["shots"]}
+    view = st.selectbox("Çekilen görünüm", [view for view in evidence.CAPTURE_VIEWS if view not in used_views],
+                        key=f"detail_view_{revision}")
+    photo = st.camera_input("Eşyayı seçtiğin açıdan çek", key=f"record_camera_{revision}")
+    if not st.button("Fotoğrafı kaydet", key="accept_shot", type="primary",
+                     disabled=photo is None, width="stretch"):
+        return
+    raw = photo.getvalue()
+    if any(shot.jpeg == raw for shot in record["shots"]):
+        st.warning("Bu çekim oturumda zaten var. Yeni bir fotoğraf çek.")
+        return
+    try:
+        decode_photo(raw)
+    except ValueError as error:
+        st.warning(str(error))
+        return
+    record["shots"].append(evidence.Shot(view, evidence.now(), raw))
+    record["package"] = None
+    record["taking_photo"] = False
+    st.rerun()
+
+
+def show_package_controls(record: dict) -> None:
+    with st.expander("Kaydedilen çekimleri gör"):
+        for shot in record["shots"]:
+            st.image(shot.jpeg, caption=shot.view, alt=f"{shot.view} için oturuma eklenen kamera çekimi")
+    if record["package"] is None and st.button("Kanıt paketini hazırla", key="make_package", type="primary", width="stretch"):
+        try:
+            record["package"] = evidence.make_package(
+                record["id"], record["item"], record["stage"], record["shots"]
+            )
+        except (OSError, sqlite3.Error, ValueError):
+            st.error("Sunucu imzalı paketi hazırlayamadı. Yönetici, kayıt klasörüne erişimi kontrol etmeli.")
+    if record["package"] is not None:
+        st.download_button(
+            "Kanıt paketini indir", record["package"],
+            file_name=f'kanit-{record["id"][:12]}.zip', mime="application/zip",
+            key="download_record", on_click="ignore", type="primary", width="stretch",
+        )
+
+
+def verified_upload(side: str, revision: int = 0):
+    state_key = f"verified_{side}"
+    uploaded = st.file_uploader("İmzalı kanıt paketi", type=["zip"], key=f"upload_{side}_{revision}",
+                               max_upload_size=evidence.MAX_PACKAGE_BYTES // (1024 * 1024))
+    if uploaded is None:
+        st.session_state.pop(state_key, None)
+        return None
+    if uploaded.size > evidence.MAX_PACKAGE_BYTES:
+        st.warning("Kanıt paketi 50 MB sınırını aşıyor.")
+        return None
+
+    raw = uploaded.getvalue()
+    digest = sha256(raw).digest()
+    cached = st.session_state.get(state_key)
+    if cached is None or cached[0] != digest:
+        st.session_state.pop(state_key, None)
+        try:
+            package = evidence.read_package(raw)
+        except ValueError as error:
+            st.warning(str(error))
+            return None
+        except (OSError, sqlite3.Error):
+            st.error("Sunucu paketi doğrulayamadı. Yönetici, imzalama anahtarını kontrol etmeli.")
+            return None
+        cached = (digest, package)
+        st.session_state[state_key] = cached
+    package = cached[1]
+    st.success("Paketin imzası ve fotoğraf özetleri doğrulandı.")
+    st.text(package.item)
+    st.caption(f"{package.stage} · {len(package.photos)} çekim")
+    return package
 
 
 def select_photo(label: str, side: str, revision: int):
     source = st.segmented_control(
-        f"{label} fotoğrafının kaynağı", ("Kamera", "Fotoğraf yükle"),
+        f"{label} fotoğrafının kaynağı", ("Kamera", "Fotoğraf yükle", "İmzalı kanıt paketi"),
         default="Kamera", required=True, key=f"source_{side}_{revision}",
     )
     if source == "Kamera":
@@ -25,14 +161,22 @@ def select_photo(label: str, side: str, revision: int):
     if source == "Fotoğraf yükle":
         photo = st.file_uploader(f"{label} fotoğrafını yükle", type=("jpg", "jpeg", "png"),
                                  key=f"photo_upload_{side}_{revision}",
-                                 max_upload_size=MAX_PHOTO_BYTES // (1024 * 1024))
+                                 max_upload_size=evidence.MAX_PHOTO_BYTES // (1024 * 1024))
         return (photo.getvalue(), None) if photo is not None else (None, None)
+    package = verified_upload(side, revision)
+    if package is None:
+        return None, None
+    view = st.selectbox(
+        "Paketten görünüm seç", [view for view in package.photos if view != evidence.CODE_VIEW],
+        key=f"photo_{side}_{revision}_{package.inspection_id}",
+    )
+    return package.photos[view].jpeg, view
 
 
 def decode_comparison_input(raw: bytes) -> np.ndarray:
     if not raw.startswith(b"\x89PNG\r\n\x1a\n"):
         return decode_photo(raw)
-    if len(raw) > MAX_PHOTO_BYTES:
+    if len(raw) > evidence.MAX_PHOTO_BYTES:
         raise ValueError("En fazla 8 MB boyutunda bir PNG yükle.")
     try:
         with Image.open(BytesIO(raw), formats=["PNG"]) as image:
@@ -49,8 +193,10 @@ def reset_comparison(*, keep_before: bool = False) -> None:
     st.session_state.pop("comparison", None)
     st.session_state.pop("retake_side", None)
     st.session_state.pop("comparison_inputs", None)
+    st.session_state.pop("verified_after", None)
     if not keep_before:
         st.session_state.pop("before_photo", None)
+        st.session_state.pop("verified_before", None)
 
 
 def compare() -> None:
@@ -201,5 +347,24 @@ st.html(
     unsafe_allow_javascript=True,
 )
 st.title("Eşya Durum Denetimi")
-show_camera_access_hint()
-compare()
+mode = st.radio("İşlem", ("Kanıt oluştur", "Önce / sonra karşılaştır", "Kanıt doğrula"), horizontal=True)
+if mode == "Kanıt oluştur":
+    show_camera_access_hint()
+    capture_evidence()
+elif mode == "Önce / sonra karşılaştır":
+    show_camera_access_hint()
+    compare()
+
+else:
+    st.subheader("Kanıt paketini doğrula")
+    st.caption("Bu sunucunun imzaladığı ZIP paketinin kayıt ve fotoğraf bütünlüğünü kontrol et.")
+    package = verified_upload("check")
+    if package is not None:
+        for view, photo in package.photos.items():
+            with st.expander(view):
+                st.caption(f"Sunucunun kayıt zamanı (UTC) {photo.accepted_at}")
+                if photo.recognized_code is not None:
+                    st.caption(f"Genel çekimde doğrulanan kod {photo.recognized_code}")
+                elif photo.challenge is not None:
+                    st.caption(f"Fotoğrafta elle kontrol edilecek kod {photo.challenge}")
+                st.image(photo.jpeg, alt=f"{view} için imzalı fotoğraf")
