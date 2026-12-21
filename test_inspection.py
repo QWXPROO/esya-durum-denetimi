@@ -71,6 +71,32 @@ class Inspection(unittest.TestCase):
         with_shadow = (before * fade[:, :, None]).astype(np.uint8)
         self.assertEqual(compare_photos(before, rotated(with_shadow)).region_count, 0)
 
+    def test_rectangular_cover_is_separate_from_visible_damage(self):
+        before = np.full((480, 640, 3), (30, 35, 40), np.uint8)
+        cv.rectangle(before, (130, 60), (510, 420), (110, 130, 155), -1)
+        rng = np.random.default_rng(63)
+        for x, y in rng.integers((150, 80), (490, 400), (140, 2)):
+            cv.circle(before, (int(x), int(y)), 2, (85, 103, 127), -1)
+        cv.putText(before, "DEVICE", (200, 130), cv.FONT_HERSHEY_SIMPLEX, 1, (50, 60, 75), 2)
+        covered = before.copy()
+        cv.rectangle(covered, (215, 180), (435, 315), (165, 203, 235), -1)
+        cv.putText(covered, "5 TEST", (237, 250), cv.FONT_HERSHEY_SIMPLEX, 1, (50, 96, 120), 2)
+        for x in range(230, 420, 13):
+            cv.line(covered, (x, 190), (x, 207), (130, 155, 190), 1)
+        for after in (covered, rotated(covered, 4)):
+            with self.subTest(angled=after is not covered):
+                result = compare_photos(before, after)
+                self.assertEqual([finding.kind for finding in result.findings], [OVERLAY_KIND])
+                self.assertEqual(result.area_percent, 0)
+                self.assertGreater(result.diagnostics["covered_common_percent"], 10)
+
+        damaged = covered.copy()
+        cv.line(damaged, (160, 347), (195, 380), (30, 33, 36), 5)
+        result = compare_photos(before, damaged)
+        self.assertCountEqual([finding.kind for finding in result.findings],
+                              [OVERLAY_KIND, "İnce çizik veya çatlak"])
+        self.assertGreater(result.area_percent, 0)
+
     def test_local_fracture(self):
         before = scene()
         after = before.copy()

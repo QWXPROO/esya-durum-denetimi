@@ -242,6 +242,12 @@ def compare() -> None:
             show_inconclusive(issue, st.session_state.comparison_inputs)
         else:
             show_comparison(result)
+            with st.expander("Orijinal karşılaştırma fotoğrafları"):
+                for label, raw in zip(("Önce", "Sonra"), st.session_state.comparison_inputs):
+                    st.image(raw, caption=label)
+        if st.button("Aynı çekimleri yeniden analiz et", key="reanalyze_pair"):
+            analyze_pair(*st.session_state.comparison_inputs)
+            st.rerun()
         retry_before = st.session_state.get("retake_side") == "before"
         label = "Önce fotoğrafını değiştir" if retry_before else "Sonra fotoğrafını değiştir"
         if st.button(label, key="retake_after"):
@@ -306,7 +312,12 @@ def show_comparison(result, *, profile=None, ui_key="photo") -> None:
     overlays = sum(finding.kind == OVERLAY_KIND for finding in findings)
     structural = result.region_count - overlays
     if overlays:
-        st.warning("Turkuaz alan olası örtülmeyi gösterir. Kapanan yüzey hasar değerlendirmesi dışında.")
+        st.warning(f"{overlays} olası örtülme veya ek malzeme bölgesi. Turkuaz alanın altında kalan yüzey değerlendirilemedi.")
+        if not structural and not result.diagnostics.get("unconfirmed_video_regions"):
+            if result.diagnostics.get("open_surface_too_small"):
+                st.info("Kalan açık yüzey yapısal değerlendirme için yetersiz.")
+            else:
+                st.info("İncelenen açık yüzeyde belirgin yapısal değişim adayı bulunmadı.")
     if structural:
         st.warning(f"{structural} olası yapısal değişim bölgesi işaretlendi. İşaretleri asıl çekimlerle incele.")
         st.caption("Turuncu işaretler yüzeydeki veya kenardaki olası yapısal değişimleri gösterir.")

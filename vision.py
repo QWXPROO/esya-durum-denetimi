@@ -604,6 +604,61 @@ def explains_local_shift(before, after, finding) -> bool:
 OVERLAY_KIND = "Örtülme veya ek malzeme"
 
 
+def rectangular_cover_candidate(before, after, common):
+    """Look for a new solid, straight-sided surface over the shared object."""
+    valid = common > 0
+    area = cv.countNonZero(common)
+    old, new = [cv.cvtColor(image, cv.COLOR_BGR2LAB).astype(np.float32) for image in (before, after)]
+    delta = new - old
+    residual = np.linalg.norm(delta - np.median(delta[valid], axis=0), axis=2)
+    changed = np.uint8(valid & (residual >= 24)) * 255
+    changed = cv.morphologyEx(changed, cv.MORPH_OPEN, cv.getStructuringElement(cv.MORPH_ELLIPSE, (5, 5)))
+    joined = cv.morphologyEx(changed, cv.MORPH_CLOSE, np.ones((13, 13), np.uint8))
+    contours, _ = cv.findContours(joined, cv.RETR_EXTERNAL, cv.CHAIN_APPROX_SIMPLE)
+    distances = [
+        cv.distanceTransform(cv.bitwise_not(cv.Canny(cv.cvtColor(image, cv.COLOR_BGR2GRAY), 25, 65)), cv.DIST_L2, 5)
+        for image in (before, after)
+    ]
+    for contour in sorted(contours, key=cv.contourArea, reverse=True):
+        contour_area = cv.contourArea(contour)
+        if not max(600, .085 * area) <= contour_area <= .65 * area:
+            continue
+        quad = cv.approxPolyDP(contour, .035 * cv.arcLength(contour, True), True)
+        if len(quad) != 4 or not cv.isContourConvex(quad):
+            continue
+        width, height = cv.minAreaRect(quad)[1]
+        if min(width, height) < 25 or max(width, height) > 3.5 * min(width, height):
+            continue
+        if contour_area < .78 * width * height:
+            continue
+        vertices = quad.reshape(4, 2)
+        sides = np.roll(vertices, -1, axis=0) - vertices
+        lengths = np.linalg.norm(sides, axis=1)
+        if np.max(np.abs(np.sum(sides * np.roll(sides, -1, axis=0), axis=1) /
+                         (lengths * np.roll(lengths, -1)))) > .35:
+            continue
+        patch = np.zeros_like(common)
+        cv.fillConvexPoly(patch, quad, 255)
+        patch_pixels = patch > 0
+        if np.mean(valid[patch_pixels]) < .88 or np.mean(changed[patch_pixels] > 0) < .58:
+            continue
+        supported_sides = 0
+        for start, end in zip(vertices, np.roll(vertices, -1, axis=0)):
+            points = np.rint(start + (end - start) * np.linspace(.1, .9, 50)[:, None]).astype(int)
+            x, y = points.T
+            new_edge = distances[1][y, x] <= 4
+            if np.mean(new_edge) >= .65 and np.mean(new_edge & (distances[0][y, x] > 4)) >= .20:
+                supported_sides += 1
+        if supported_sides < 2:
+            continue
+        box = cv.boundingRect(quad)
+        chroma = np.median(new[patch_pixels, 1:] - 128, axis=0)
+        finding = Finding(OVERLAY_KIND, box, max(box[2:]), int(cv.countNonZero(changed & patch)),
+                          tuple(map(float, chroma)))
+        return finding, cv.dilate(patch, np.ones((9, 9), np.uint8))
+    return None, np.zeros_like(common)
+
+
 def overlay_candidates(before, after, reference_mask, aligned_mask, common, limited):
     """Look for small new chromatic material on otherwise uncolored surfaces."""
     old, new = [cv.cvtColor(image, cv.COLOR_BGR2LAB).astype(np.float32) for image in (before, after)]
@@ -773,13 +828,23 @@ def compare_photos(reference: np.ndarray, current: np.ndarray, *, inspect_overla
     if cv.countNonZero(safe) < 1600:
         raise RetakeRequired("İncelenebilen ortak alan çok küçük.", code="small_surface", diagnostics=diagnostics)
     aligned_gray = cv.cvtColor(aligned, cv.COLOR_BGR2GRAY)
-    try:
-        marked, patches, lines = structural_candidates(before_gray, aligned_gray, common, safe)
-    except RetakeRequired as error:
-        raise RetakeRequired(str(error), code="widespread_difference", diagnostics=diagnostics) from error
+    cover, cover_mask = rectangular_cover_candidate(reference, aligned, common)
+    if cover is not None:
+        diagnostics["marked_cover_box"] = cover.box
+        diagnostics["covered_common_percent"] = round(100 * cv.countNonZero(common & cover_mask) / cv.countNonZero(common), 2)
+        safe = cv.bitwise_and(safe, cv.bitwise_not(cover_mask))
+    if cv.countNonZero(safe) >= 1600:
+        try:
+            marked, patches, lines = structural_candidates(before_gray, aligned_gray, common, safe)
+        except RetakeRequired as error:
+            raise RetakeRequired(str(error), code="widespread_difference", diagnostics=diagnostics) from error
+    else:
+        diagnostics["open_surface_too_small"] = True
+        marked, patches, lines = (np.zeros_like(common) for _ in range(3))
     missing = np.zeros_like(common) if limited else contour_losses(
         reference_mask, aligned_mask, before_gray, aligned_gray, common
     )
+    missing = cv.bitwise_and(missing, cv.bitwise_not(cover_mask))
     findings = cv.bitwise_or(marked, missing)
     grouped = cv.morphologyEx(findings, cv.MORPH_CLOSE, cv.getStructuringElement(cv.MORPH_ELLIPSE, (13, 13)))
     findings, contours = describe_findings(grouped, missing, patches, lines)
@@ -800,7 +865,11 @@ def compare_photos(reference: np.ndarray, current: np.ndarray, *, inspect_overla
     unmarked = cv.bitwise_and(aligned, aligned, mask=visible)
     overlay = unmarked.copy()
     cv.drawContours(overlay, contours, -1, (35, 80, 255), 2)
-    if inspect_overlays:
+    if cover is not None:
+        findings = findings + (cover,)
+        x, y, w, h = cover.box
+        cv.rectangle(overlay, (x, y), (x + w - 1, y + h - 1), (255, 210, 20), 2)
+    elif inspect_overlays:
         cover = marked_cover_candidate(reference, aligned, reference_mask, aligned_mask)
         if cover is not None:
             diagnostics["marked_cover_box"] = cover.box
@@ -808,5 +877,5 @@ def compare_photos(reference: np.ndarray, current: np.ndarray, *, inspect_overla
         else:
             findings = findings + overlay_candidates(reference, aligned, reference_mask, aligned_mask, common, limited)
     return Comparison(only_common, overlay, coverage, len(findings),
-                      100 * cv.countNonZero(marked) / cv.countNonZero(safe), inliers, alignment, diagnostics, limited,
+                      100 * cv.countNonZero(marked) / max(1, cv.countNonZero(safe)), inliers, alignment, diagnostics, limited,
                       findings, cv.bitwise_and(reference, reference, mask=reference_mask), unmarked)

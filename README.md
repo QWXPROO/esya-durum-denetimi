@@ -54,6 +54,7 @@ py -3 -m unittest -v test_inspection
 
 ## Yapısal bulgular
 
+- Fotoğraf ve video karşılaştırmasında güçlü renk/parlaklık değişimi ile yeni düz kenarlar birlikte görüldüğünde, banknot veya kâğıt benzeri dikdörtgen ek malzeme olası örtülme olarak işaretlenir. Örtülen bölüm yapısal analizden çıkarılır, açık yüzeydeki adaylar değerlendirilir.
 - Geniş yüzey bozulmaları, çok ölçekli ince çizikler ve kenar kaybı ayrı sinyallerden çıkarılır. Kenar kaybında maske değişiminin yanı sıra asıl fotoğraflarda görülebilen yerel bir değişim aranır.
 - **Yakın planda incele** menüsü bulguyu seçerek iki hizalanmış görüntüde aynı bölgeyi büyütür. Piksel boyutu yaklaşık görüntü ölçüsüdür.
 - Web kontrolünde MVTec AD'nin Defect Spectrum kopyasından şişe, metal somun ve vida görüntüleri kullanıldı. Aynı görüntünün açı/ışık dönüşümlerinde beş örnekte sıfır yeni bulgu, vida fotoğrafına eklenen kontrollü ince çizikte bir bulgu gözlendi. Üç ayrı örnek eşleştirmesi belirsiz çıktı. Tam çekim süresini veya genel doğruluğu ölçmez.
