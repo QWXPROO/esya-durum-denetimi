@@ -7,6 +7,8 @@ import cv2 as cv
 import numpy as np
 from PIL import Image
 
+from cover_learning import learned_cover_candidate
+
 
 class RetakeRequired(ValueError):
     """The images cannot support a reliable comparison."""
@@ -732,7 +734,10 @@ def capture_measurements(gray: np.ndarray, mask: np.ndarray | None = None) -> di
     }
 
 
-def compare_photos(reference: np.ndarray, current: np.ndarray, *, inspect_overlays=False) -> Comparison:
+def compare_photos(reference: np.ndarray, current: np.ndarray, *, inspect_overlays=False, use_learning=True) -> Comparison:
+    # GrabCut and robust registration use random initialization; make repeated
+    # comparisons of identical inputs independent of earlier analyses.
+    cv.setRNGSeed(0)
     original_reference, original_current = reference, current
     reference, current = trim_black_bars(reference), trim_black_bars(current)
     bars_removed = {"before": reference.shape != original_reference.shape,
@@ -829,6 +834,18 @@ def compare_photos(reference: np.ndarray, current: np.ndarray, *, inspect_overla
         raise RetakeRequired("İncelenebilen ortak alan çok küçük.", code="small_surface", diagnostics=diagnostics)
     aligned_gray = cv.cvtColor(aligned, cv.COLOR_BGR2GRAY)
     cover, cover_mask = rectangular_cover_candidate(reference, aligned, common)
+    if cover is None and use_learning:
+        learned = learned_cover_candidate(reference, aligned, common)
+        if learned is not None:
+            contour, score = learned
+            cv.drawContours(cover_mask, [contour], -1, 255, cv.FILLED)
+            lab = cv.cvtColor(aligned, cv.COLOR_BGR2LAB).astype(np.float32)
+            chroma = np.median(lab[cover_mask > 0, 1:] - 128, axis=0)
+            box = cv.boundingRect(contour)
+            cover = Finding(OVERLAY_KIND, box, max(box[2:]), cv.countNonZero(cover_mask),
+                            tuple(map(float, chroma)))
+            cover_mask = cv.dilate(cover_mask, np.ones((9, 9), np.uint8))
+            diagnostics["learned_cover_score"] = round(score, 3)
     if cover is not None:
         diagnostics["marked_cover_box"] = cover.box
         diagnostics["covered_common_percent"] = round(100 * cv.countNonZero(common & cover_mask) / cv.countNonZero(common), 2)

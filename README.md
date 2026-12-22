@@ -2,6 +2,24 @@
 
 Görüntü İşleme dersi için Python, OpenCV ve Streamlit prototipi. Gönderim ve teslim sırasında fotoğraflı kanıt kaydı oluşturur. Karşılaştırmayı aynı ürün yüzeyinin iki çekimde örtüşen bölümüne sınırlar.
 
+## Geliştirme dalı: öğrenilen örtülme sınıflandırması
+
+Bu dal, önce/sonra görüntülerinin ortak alanındaki değişim adaylarını ikinci bir yöntemle değerlendirir. OpenCV renk farkı, kontur, kenar ve doku özelliklerinden 16 sayısal değer çıkarır. NumPy ile eğitilen 16 girişli, 24 gizli nöronlu ve tek çıkışlı bir sinir ağı, bölgenin ek malzeme/örtülme olma olasılığına ilişkin bir skor üretir. Yüksek model skoru ve ayrıca yeterli görsel kanıt gerektiğinde örtülmüş alan yapısal analizden çıkarılır. Dikdörtgen örtüler için mevcut kural tabanlı yöntem korunur. Model dosyası bulunmadığında uygulama mevcut kurallarla çalışır.
+
+Eğitim ve değerlendirme:
+
+```powershell
+py -3 -m train_cover_model
+py -3 -m evaluate_cover_model
+py -3 -m unittest -v test_inspection
+```
+
+- Eğitim görüntüleri programla oluşturulur. Kutu, telefon, fare ve şişe biçimleri kullanılır. Klavye, kulaklık ve kâğıt biçimleri eğitim dışında tutulur. Her örneğin eklenen örtü, çizik/bozulma veya ışık değişimi etiketi üretim sırasında bilinir.
+- Eğitilmiş model `models/cover-model.npz` dosyasındadır. `models/cover-model-metrics.json` aday düzeyindeki sonuçları içerir. 343 eğitim adayı ve 128 bağımsız sentetik test adayında, 43/48 örtülme adayı bulunmuştur; 80 diğer adayın hiçbiri örtülme olarak sınıflandırılmamıştır.
+- `models/cover-pipeline-metrics.json` tüm fotoğraf karşılaştırma akışındaki 19 kontrollü senaryoyu içerir. Yalnız kurallarla 13, öğrenilen sınıflandırma ile 17 senaryo beklenen sınıfa ulaştı. Küçük kart, yuvarlak örtü, şişe ve metal somundaki sentetik örtüler düzeldi. Vida üzerindeki örtü kaçırıldı ve klavye görüntüsü segmentasyonda belirsiz kaldı.
+- Ek yerel testler var olan gerçek ürün görüntülerine kontrollü değişiklik ekler. Kaynak görüntüleri eğitim modeline katılmaz ve bu depoda dağıtılmaz. Örnek veri erişim kaynağı aşağıdaki MVTec AD ve Wikimedia bağlantılarıdır. Benzer görsellere erişimi olanlar `py -3 -m evaluate_cover_model --real-samples KLASOR` ile ek denemeleri yapabilir.
+- Bu sonuçlar sınırlı ve çoğunlukla sentetik örneklerin ölçümüdür. Gerçek hasar doğruluğunu, her ürün türünü veya fiziksel örtülmeler için genel başarı oranını temsil etmez. Model örtülme adaylarını değerlendirir. Çizik, çatlak ve kenar kaybı konusunda OpenCV'nin mevcut yapısal analizi çalışır.
+
 ## Windows ve VS Code
 
 Proje klasörünü VS Code'da aç. İlk kurulum ve çalıştırma için terminalde şunları çalıştır:

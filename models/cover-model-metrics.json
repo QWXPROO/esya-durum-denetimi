@@ -1,0 +1,55 @@
+{
+  "seed": 42,
+  "train_families": [
+    "box",
+    "phone",
+    "mouse",
+    "bottle"
+  ],
+  "holdout_families": [
+    "keyboard",
+    "headphones",
+    "paper"
+  ],
+  "train_proposals": 343,
+  "test_proposals": 128,
+  "train_cover_proposals": 128,
+  "test_cover_proposals": 48,
+  "threshold": 0.86,
+  "holdout": {
+    "all": {
+      "tp": 43,
+      "fp": 0,
+      "fn": 5,
+      "tn": 80,
+      "precision": 1.0,
+      "recall": 0.896
+    },
+    "by_family": {
+      "headphones": {
+        "tp": 16,
+        "fp": 0,
+        "fn": 0,
+        "tn": 32,
+        "precision": 1.0,
+        "recall": 1.0
+      },
+      "keyboard": {
+        "tp": 11,
+        "fp": 0,
+        "fn": 5,
+        "tn": 26,
+        "precision": 1.0,
+        "recall": 0.688
+      },
+      "paper": {
+        "tp": 16,
+        "fp": 0,
+        "fn": 0,
+        "tn": 22,
+        "precision": 1.0,
+        "recall": 1.0
+      }
+    }
+  }
+}

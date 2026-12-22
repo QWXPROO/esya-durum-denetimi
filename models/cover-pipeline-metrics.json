@@ -1,0 +1,280 @@
+{
+  "summary": {
+    "baseline": {
+      "correct": 13,
+      "inconclusive": 1,
+      "cases": 19
+    },
+    "learning": {
+      "correct": 17,
+      "inconclusive": 1,
+      "cases": 19
+    }
+  },
+  "cases": [
+    {
+      "name": "angle-2",
+      "expected": "clean",
+      "baseline": {
+        "status": "clean",
+        "cover": 0,
+        "damage": 0
+      },
+      "learning": {
+        "status": "clean",
+        "cover": 0,
+        "damage": 0
+      }
+    },
+    {
+      "name": "angle-6",
+      "expected": "clean",
+      "baseline": {
+        "status": "clean",
+        "cover": 0,
+        "damage": 0
+      },
+      "learning": {
+        "status": "clean",
+        "cover": 0,
+        "damage": 0
+      }
+    },
+    {
+      "name": "angle-12",
+      "expected": "clean",
+      "baseline": {
+        "status": "clean",
+        "cover": 0,
+        "damage": 0
+      },
+      "learning": {
+        "status": "clean",
+        "cover": 0,
+        "damage": 0
+      }
+    },
+    {
+      "name": "angle-20",
+      "expected": "clean",
+      "baseline": {
+        "status": "clean",
+        "cover": 0,
+        "damage": 0
+      },
+      "learning": {
+        "status": "clean",
+        "cover": 0,
+        "damage": 0
+      }
+    },
+    {
+      "name": "light-0.65",
+      "expected": "clean",
+      "baseline": {
+        "status": "clean",
+        "cover": 0,
+        "damage": 0
+      },
+      "learning": {
+        "status": "clean",
+        "cover": 0,
+        "damage": 0
+      }
+    },
+    {
+      "name": "light-0.8",
+      "expected": "clean",
+      "baseline": {
+        "status": "clean",
+        "cover": 0,
+        "damage": 0
+      },
+      "learning": {
+        "status": "clean",
+        "cover": 0,
+        "damage": 0
+      }
+    },
+    {
+      "name": "light-1.2",
+      "expected": "clean",
+      "baseline": {
+        "status": "clean",
+        "cover": 0,
+        "damage": 0
+      },
+      "learning": {
+        "status": "clean",
+        "cover": 0,
+        "damage": 0
+      }
+    },
+    {
+      "name": "blur-3",
+      "expected": "clean",
+      "baseline": {
+        "status": "clean",
+        "cover": 0,
+        "damage": 0
+      },
+      "learning": {
+        "status": "clean",
+        "cover": 0,
+        "damage": 0
+      }
+    },
+    {
+      "name": "blur-7",
+      "expected": "clean",
+      "baseline": {
+        "status": "clean",
+        "cover": 0,
+        "damage": 0
+      },
+      "learning": {
+        "status": "clean",
+        "cover": 0,
+        "damage": 0
+      }
+    },
+    {
+      "name": "crack",
+      "expected": "damage",
+      "baseline": {
+        "status": "damage",
+        "cover": 0,
+        "damage": 1
+      },
+      "learning": {
+        "status": "damage",
+        "cover": 0,
+        "damage": 1
+      }
+    },
+    {
+      "name": "round-cover",
+      "expected": "cover",
+      "baseline": {
+        "status": "clean",
+        "cover": 0,
+        "damage": 0
+      },
+      "learning": {
+        "status": "cover",
+        "cover": 1,
+        "damage": 0
+      }
+    },
+    {
+      "name": "small-card",
+      "expected": "cover",
+      "baseline": {
+        "status": "clean",
+        "cover": 0,
+        "damage": 0
+      },
+      "learning": {
+        "status": "cover",
+        "cover": 1,
+        "damage": 0
+      }
+    },
+    {
+      "name": "bottle-good.png-light",
+      "expected": "clean",
+      "baseline": {
+        "status": "clean",
+        "cover": 0,
+        "damage": 0
+      },
+      "learning": {
+        "status": "clean",
+        "cover": 0,
+        "damage": 0
+      }
+    },
+    {
+      "name": "bottle-good.png-simulated-cover",
+      "expected": "cover",
+      "baseline": {
+        "status": "damage",
+        "cover": 0,
+        "damage": 1
+      },
+      "learning": {
+        "status": "cover",
+        "cover": 1,
+        "damage": 0
+      }
+    },
+    {
+      "name": "metal-nut-good.png-light",
+      "expected": "clean",
+      "baseline": {
+        "status": "clean",
+        "cover": 0,
+        "damage": 0
+      },
+      "learning": {
+        "status": "clean",
+        "cover": 0,
+        "damage": 0
+      }
+    },
+    {
+      "name": "metal-nut-good.png-simulated-cover",
+      "expected": "cover",
+      "baseline": {
+        "status": "damage",
+        "cover": 0,
+        "damage": 1
+      },
+      "learning": {
+        "status": "cover",
+        "cover": 1,
+        "damage": 0
+      }
+    },
+    {
+      "name": "screw-good.png-light",
+      "expected": "clean",
+      "baseline": {
+        "status": "clean",
+        "cover": 0,
+        "damage": 0
+      },
+      "learning": {
+        "status": "clean",
+        "cover": 0,
+        "damage": 0
+      }
+    },
+    {
+      "name": "screw-good.png-simulated-cover",
+      "expected": "cover",
+      "baseline": {
+        "status": "clean",
+        "cover": 0,
+        "damage": 0
+      },
+      "learning": {
+        "status": "clean",
+        "cover": 0,
+        "damage": 0
+      }
+    },
+    {
+      "name": "keyboard.jpg-light",
+      "expected": "clean",
+      "baseline": {
+        "status": "inconclusive",
+        "reason": "foreground"
+      },
+      "learning": {
+        "status": "inconclusive",
+        "reason": "foreground"
+      }
+    }
+  ]
+}

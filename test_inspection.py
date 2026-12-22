@@ -64,12 +64,30 @@ class Inspection(unittest.TestCase):
         cv.putText(with_label, "NEW", (138, 288), cv.FONT_HERSHEY_SIMPLEX, .38, (45, 45, 45), 1)
         label_result = compare_photos(before, rotated(with_label))
         print("LABEL", label_result.region_count)
-        self.assertEqual(label_result.region_count, 0)
+        self.assertEqual([finding.kind for finding in label_result.findings], [OVERLAY_KIND])
+        self.assertEqual(label_result.area_percent, 0)
 
         y, x = np.indices(before.shape[:2])
         fade = 1 - .24 * np.exp(-(((x - 450) / 220) ** 2 + ((y - 30) / 140) ** 2))
         with_shadow = (before * fade[:, :, None]).astype(np.uint8)
         self.assertEqual(compare_photos(before, rotated(with_shadow)).region_count, 0)
+
+    def test_learning_recovers_unseen_cover_shapes_without_damage(self):
+        before = scene()
+        for shape in ("round", "card"):
+            with self.subTest(shape=shape):
+                after = before.copy()
+                if shape == "round":
+                    cv.ellipse(after, (155, 258), (28, 35), 0, 0, 360, (245, 235, 225), -1)
+                else:
+                    cv.rectangle(after, (135, 265), (175, 304), (244, 244, 244), -1)
+                after = rotated(after, 4)
+                baseline = compare_photos(before, after, use_learning=False)
+                self.assertFalse(baseline.findings)
+                result = compare_photos(before, after)
+                self.assertEqual([finding.kind for finding in result.findings], [OVERLAY_KIND])
+                self.assertGreaterEqual(result.diagnostics["learned_cover_score"], .86)
+                self.assertEqual(result.area_percent, 0)
 
     def test_rectangular_cover_is_separate_from_visible_damage(self):
         before = np.full((480, 640, 3), (30, 35, 40), np.uint8)
