@@ -328,9 +328,12 @@ def show_comparison(result, *, profile=None, ui_key="photo") -> None:
         alt=f"Nesnede işaretlenen {result.region_count} inceleme bulgusu.",
     )
     if findings:
+        learned_types = sorted({finding.learned_kind for finding in findings if finding.learned_kind is not None})
+        if learned_types:
+            st.caption("Öğrenilen hasar türü önerileri: " + ", ".join(learned_types))
         zones = finding_zones(result.before_view, findings, profile)
         labels = ["Bulgu seç"] + [
-            f"{i}. {finding.learned_kind or finding.kind} adayı" + (f" · {zones[i - 1]['zone']}" if profile in PROFILES and i <= len(zones) else "")
+            f"{i}. {finding.kind} adayı" + (f" · {zones[i - 1]['zone']}" if profile in PROFILES and i <= len(zones) else "")
             for i, finding in enumerate(findings, 1)
         ]
         selected = st.selectbox("Yakın planda incele", labels, key=f"finding_{ui_key}")
