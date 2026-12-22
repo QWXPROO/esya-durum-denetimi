@@ -89,6 +89,51 @@ class Inspection(unittest.TestCase):
                 self.assertGreaterEqual(result.diagnostics["learned_cover_score"], .86)
                 self.assertEqual(result.area_percent, 0)
 
+    def test_learned_damage_types_and_previously_missed_dent(self):
+        from train_damage_model import make_example
+
+        rng = np.random.default_rng(482)
+        cases = {}
+        for family in ("keyboard", "headphones", "paper"):
+            for label in range(4):
+                cases[family, label] = make_example(family, label, rng)
+        for label, expected in ((1, "Çizik veya çatlak"), (2, "Ezilme"), (3, "Yırtılma")):
+            with self.subTest(expected=expected):
+                before, after, *_ = cases["paper", label]
+                result = compare_photos(before, after)
+                self.assertIn(expected, [finding.learned_kind for finding in result.findings])
+                if label == 2:
+                    baseline = compare_photos(before, after, use_damage_learning=False)
+                    self.assertFalse(baseline.findings)
+        before, after, *_ = cases["paper", 0]
+        unchanged = compare_photos(before, after)
+        self.assertTrue(all(finding.kind == OVERLAY_KIND for finding in unchanged.findings))
+
+    def test_damage_learning_result_is_visible_in_photo_interface(self):
+        from train_damage_model import make_example
+
+        rng = np.random.default_rng(482)
+        for family in ("keyboard", "headphones", "paper"):
+            for label in range(4):
+                example = make_example(family, label, rng)
+                if family == "paper" and label == 2:
+                    before, after, *_ = example
+        app = AppTest.from_file(str(APP), default_timeout=20).run()
+        app.radio[0].set_value("Önce / sonra karşılaştır").run()
+        app.segmented_control[0].set_value("Fotoğraf yükle").run()
+        app.file_uploader[0].upload("before.png", cv.imencode(".png", before)[1].tobytes()).run()
+        app.button(key="keep_before").click().run()
+        app.segmented_control[0].set_value("Fotoğraf yükle").run()
+        app.file_uploader[0].upload("after.png", cv.imencode(".png", after)[1].tobytes()).run()
+        app.button(key="compare_pair").click().run()
+        self.assertFalse(app.exception)
+        result, issue = app.session_state.comparison
+        self.assertIsNone(issue)
+        self.assertIn("Ezilme", [finding.learned_kind for finding in result.findings])
+        selector = app.selectbox(key="finding_photo")
+        selector.set_value(selector.options[1]).run()
+        self.assertTrue(any("Öğrenilen hasar türü önerisi: Ezilme" in element.value for element in app.info))
+
     def test_rectangular_cover_is_separate_from_visible_damage(self):
         before = np.full((480, 640, 3), (30, 35, 40), np.uint8)
         cv.rectangle(before, (130, 60), (510, 420), (110, 130, 155), -1)
@@ -233,8 +278,9 @@ class Inspection(unittest.TestCase):
         reference_mask = foreground_mask(before)
         after_mask = foreground_mask(after)
         cv.rectangle(after_mask, (224, 270), (440, 396), 255, -1)
-        with patch("vision.foreground_mask", side_effect=[reference_mask, after_mask]):
+        with patch("vision.foreground_mask", side_effect=[reference_mask, after_mask]), patch("vision.dent_regions") as extra_dents:
             result = compare_photos(before, after)
+        extra_dents.assert_not_called()
         self.assertTrue(result.limited)
         self.assertEqual(result.diagnostics["attempts"][-1]["status"], "partial")
         self.assertFalse(result.marked_view[355, 337].any())

@@ -330,7 +330,7 @@ def show_comparison(result, *, profile=None, ui_key="photo") -> None:
     if findings:
         zones = finding_zones(result.before_view, findings, profile)
         labels = ["Bulgu seç"] + [
-            f"{i}. {finding.kind} adayı" + (f" · {zones[i - 1]['zone']}" if profile in PROFILES and i <= len(zones) else "")
+            f"{i}. {finding.learned_kind or finding.kind} adayı" + (f" · {zones[i - 1]['zone']}" if profile in PROFILES and i <= len(zones) else "")
             for i, finding in enumerate(findings, 1)
         ]
         selected = st.selectbox("Yakın planda incele", labels, key=f"finding_{ui_key}")
@@ -343,6 +343,9 @@ def show_comparison(result, *, profile=None, ui_key="photo") -> None:
             left.image(result.before_view[crop], channels="BGR", caption="Önce", alt="Seçilen bölgenin önceki görüntüsü")
             right.image(result.marked_view[crop], channels="BGR", caption="Sonra", alt="Seçilen bölgenin işaretli görüntüsü")
             st.caption(f"İşaretin görüntüdeki en uzun boyutu yaklaşık {finding.extent_px} piksel.")
+            if finding.learned_kind is not None:
+                st.info(f"Öğrenilen hasar türü önerisi: {finding.learned_kind}. "
+                        f"Model skoru {finding.learned_score:.2f}.")
     with st.expander("Hizalama ayrıntıları"):
         st.caption(f"{result.alignment} · Ortak görünüm %{result.coverage * 100:.1f}")
         st.image(result.common_view, channels="BGR", alt="İki çekimin karşılaştırıldığı ortak nesne yüzeyi")

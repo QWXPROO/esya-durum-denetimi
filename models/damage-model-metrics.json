@@ -1,0 +1,182 @@
+{
+  "seed": 73,
+  "class_order": [
+    "Görünüm farkı",
+    "Çizik veya çatlak",
+    "Ezilme",
+    "Yırtılma"
+  ],
+  "train_families": [
+    "box",
+    "phone",
+    "mouse",
+    "bottle"
+  ],
+  "holdout_families": [
+    "keyboard",
+    "headphones",
+    "paper"
+  ],
+  "training_regions": 762,
+  "threshold": 0.78,
+  "holdout": {
+    "all": {
+      "cases": 292,
+      "accepted": 284,
+      "correct": 280,
+      "uncertain": 8,
+      "confusion_rows_true_columns_predicted": [
+        [
+          44,
+          1,
+          0,
+          0
+        ],
+        [
+          0,
+          68,
+          0,
+          0
+        ],
+        [
+          3,
+          0,
+          97,
+          0
+        ],
+        [
+          0,
+          0,
+          0,
+          71
+        ]
+      ]
+    },
+    "by_family": {
+      "headphones": {
+        "cases": 99,
+        "accepted": 98,
+        "correct": 98,
+        "uncertain": 1,
+        "confusion_rows_true_columns_predicted": [
+          [
+            16,
+            0,
+            0,
+            0
+          ],
+          [
+            0,
+            24,
+            0,
+            0
+          ],
+          [
+            0,
+            0,
+            35,
+            0
+          ],
+          [
+            0,
+            0,
+            0,
+            23
+          ]
+        ]
+      },
+      "keyboard": {
+        "cases": 100,
+        "accepted": 93,
+        "correct": 90,
+        "uncertain": 7,
+        "confusion_rows_true_columns_predicted": [
+          [
+            16,
+            0,
+            0,
+            0
+          ],
+          [
+            0,
+            20,
+            0,
+            0
+          ],
+          [
+            3,
+            0,
+            30,
+            0
+          ],
+          [
+            0,
+            0,
+            0,
+            24
+          ]
+        ]
+      },
+      "paper": {
+        "cases": 93,
+        "accepted": 93,
+        "correct": 92,
+        "uncertain": 0,
+        "confusion_rows_true_columns_predicted": [
+          [
+            12,
+            1,
+            0,
+            0
+          ],
+          [
+            0,
+            24,
+            0,
+            0
+          ],
+          [
+            0,
+            0,
+            32,
+            0
+          ],
+          [
+            0,
+            0,
+            0,
+            24
+          ]
+        ]
+      }
+    }
+  },
+  "new_dent_calibration": {
+    "seed": 813,
+    "cases": 112,
+    "true_dents": 28,
+    "selected_threshold": 0.9,
+    "thresholds": [
+      {
+        "threshold": 0.85,
+        "true": 27,
+        "false": 0
+      },
+      {
+        "threshold": 0.9,
+        "true": 26,
+        "false": 0
+      },
+      {
+        "threshold": 0.93,
+        "true": 26,
+        "false": 0
+      },
+      {
+        "threshold": 0.96,
+        "true": 26,
+        "false": 0
+      }
+    ]
+  }
+}

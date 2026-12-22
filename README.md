@@ -20,6 +20,22 @@ py -3 -m unittest -v test_inspection
 - Ek yerel testler var olan gerçek ürün görüntülerine kontrollü değişiklik ekler. Kaynak görüntüleri eğitim modeline katılmaz ve bu depoda dağıtılmaz. Örnek veri erişim kaynağı aşağıdaki MVTec AD ve Wikimedia bağlantılarıdır. Benzer görsellere erişimi olanlar `py -3 -m evaluate_cover_model --real-samples KLASOR` ile ek denemeleri yapabilir.
 - Bu sonuçlar sınırlı ve çoğunlukla sentetik örneklerin ölçümüdür. Gerçek hasar doğruluğunu, her ürün türünü veya fiziksel örtülmeler için genel başarı oranını temsil etmez. Model örtülme adaylarını değerlendirir. Çizik, çatlak ve kenar kaybı konusunda OpenCV'nin mevcut yapısal analizi çalışır.
 
+## Geliştirme dalı: öğrenilen hasar türleri
+
+Örtülme modeline ek olarak ikinci bir sinir ağı, OpenCV'nin bulduğu hasar adaylarından 22 özellik çıkarır. Bunlar kontur geometrisi, maske kaybı, gri seviye farkı, renk ve kenar bilgisi içerir. 32 gizli nöronlu ağ dört sınıfı ayırmayı öğrenir: görünüm farkı, çizik/çatlak, ezilme ve yırtılma. Yüksek skorlu ve mevcut görsel kanıtlarla tutarlı tür, fotoğraf/video bulgusunun yanında öneri olarak gösterilir.
+
+Ezilme için ayrıca karşıt yönlü yerel gölgeleme (aydınlık ve koyu bölgenin beraberliği) aranır. Yeni bir aday eklenmesi için ortak görünüm en az %95, hizalama yeterli ve model skoru en az 0,90 olmalıdır. Bu sınır, farklı açılardan görünen 3B yüzeylerin hatalı ezilme üretmesini azaltır. Kural tabanlı bulgular korunur. Öğrenilen örtülme ve hasar modelleri dosyaları mevcut değilse uygulamanın OpenCV tabanlı analizi çalışır.
+
+```powershell
+py -3 -m train_damage_model
+py -3 -m evaluate_damage_model
+py -3 -m unittest -v test_inspection
+```
+
+- Eğitimde 762 etiketli sentetik bölge (gerçek çıkışa benzetilmiş OpenCV adayları dahil) kullanıldı. Eğitimden ayrı klavye, kulaklık ve kâğıt biçimlerinde 292 adayın 280'i doğru sınıflandırıldı, 4'ü yanlış sınıflandırıldı, 8'inde model eşiği sağlanmadı. `models/damage-model-metrics.json` ayrıntılı sınıf matrisi ve yeni ezilme eşiği kontrolünü içerir.
+- Fotoğraf akışında 32 kontrollü senaryoda doğru hasar-var/yok sonucu 26'dan 29'a, beklenen hasar türünün bulunması 23 hasarlı senaryoda 10'dan 20'ye çıktı. `models/damage-pipeline-metrics.json` her denemeyi içerir. Burada önceki örtülme modeli her iki sürümde de açıktır. Şişe, metal somun ve vida gerçek fotoğraflarına yapay çizik, gölgeleme ve kenar kaybı eklenmiş denemeler ile kullanıcı çekimlerinden bilinen peçete yırtığı ve değişmeyen cihaz örnekleri kullanıldı. Kaynak fotoğraflar depoya gönderilmedi.
+- Metal somunda zayıf ezilme ve vidada küçük kenar kaybı kaçırılabilir. Tam kadrajı kaplayan klavye fotoğrafında nesne ayrımı belirsiz kalmıştır. Sentetik hasar ve görüntüdeki gölgeleme gerçek fiziksel ezilme derinliğini ölçmez. Model skoru kalibre edilmiş doğruluk olasılığı değildir. Gerçek ürünlerin etiketlenmiş çok sayıda önce/sonra çekimiyle daha kapsamlı doğrulama gerekir.
+
 ## Windows ve VS Code
 
 Proje klasörünü VS Code'da aç. İlk kurulum ve çalıştırma için terminalde şunları çalıştır:

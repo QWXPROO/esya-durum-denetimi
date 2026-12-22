@@ -1,6 +1,6 @@
 """Foreground masking, geometric registration, and structural change proposals."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from io import BytesIO
 
 import cv2 as cv
@@ -8,6 +8,7 @@ import numpy as np
 from PIL import Image
 
 from cover_learning import learned_cover_candidate
+from damage_learning import MIN_DAMAGE_SCORE, MIN_NEW_DENT_SCORE, classify_damage, dent_regions
 
 
 class RetakeRequired(ValueError):
@@ -27,6 +28,8 @@ class Finding:
     extent_px: int
     evidence_pixels: int
     chroma_signature: tuple[float, float] | None = None
+    learned_kind: str | None = None
+    learned_score: float | None = None
 
 
 @dataclass
@@ -734,7 +737,7 @@ def capture_measurements(gray: np.ndarray, mask: np.ndarray | None = None) -> di
     }
 
 
-def compare_photos(reference: np.ndarray, current: np.ndarray, *, inspect_overlays=False, use_learning=True) -> Comparison:
+def compare_photos(reference: np.ndarray, current: np.ndarray, *, inspect_overlays=False, use_learning=True, use_damage_learning=True) -> Comparison:
     # GrabCut and robust registration use random initialization; make repeated
     # comparisons of identical inputs independent of earlier analyses.
     cv.setRNGSeed(0)
@@ -877,6 +880,49 @@ def compare_photos(reference: np.ndarray, current: np.ndarray, *, inspect_overla
         findings = tuple(finding for finding, _ in accepted)
         contours = [contour for _, contour in accepted]
     diagnostics["local_shift_filtered_regions"] = rejected
+    if use_learning and use_damage_learning:
+        annotated = []
+        for finding, contour in zip(findings, contours):
+            region = np.zeros_like(common)
+            cv.drawContours(region, [contour], -1, 255, cv.FILLED)
+            prediction = classify_damage(reference, aligned, region, reference_mask, aligned_mask)
+            if prediction is not None:
+                kind, score = prediction
+                compatible = (
+                    (kind == "Yırtılma" and finding.kind == "Kenar kaybı")
+                    or (kind == "Çizik veya çatlak" and (
+                        finding.kind == "İnce çizik veya çatlak"
+                        or (finding.kind in ("Yüzey bozulması", "Yerel yapısal değişim") and score >= .93)
+                    ))
+                    or (kind == "Ezilme" and finding.kind in ("Yüzey bozulması", "Yerel yapısal değişim"))
+                )
+                if compatible and score >= MIN_DAMAGE_SCORE:
+                    finding = replace(finding, learned_kind=kind, learned_score=round(score, 3))
+            annotated.append(finding)
+        findings = tuple(annotated)
+        # A learned dent candidate needs a localized bright/dark pair, high
+        # classifier score, and no overlap with existing structural evidence.
+        # Different views of a curved 3D surface can create bright/dark pairs.
+        # Only infer a new dent when the common view is close to complete and
+        # the existing alignment checks did not identify local texture shifts.
+        if not limited and coverage >= .95 and not rejected and cv.countNonZero(safe) >= 1600:
+            for region in dent_regions(reference, aligned, common, safe):
+                if cv.countNonZero(region & cv.bitwise_or(marked, missing)):
+                    continue
+                prediction = classify_damage(reference, aligned, region, reference_mask, aligned_mask)
+                if prediction is None or prediction[0] != "Ezilme" or prediction[1] < MIN_NEW_DENT_SCORE:
+                    continue
+                candidates, _ = cv.findContours(region, cv.RETR_EXTERNAL, cv.CHAIN_APPROX_SIMPLE)
+                contour = max(candidates, key=cv.contourArea)
+                box = cv.boundingRect(contour)
+                finding = Finding("Yüzey bozulması", box, max(box[2:]), cv.countNonZero(region),
+                                  learned_kind="Ezilme", learned_score=round(prediction[1], 3))
+                if explains_local_shift(before_gray, aligned_gray, finding):
+                    continue
+                findings += (finding,)
+                contours.append(contour)
+                marked = cv.bitwise_or(marked, region)
+        diagnostics["learned_damage_findings"] = sum(finding.learned_kind is not None for finding in findings)
     only_common = cv.bitwise_and(aligned, aligned, mask=common)
     visible = common if limited else cv.bitwise_or(aligned_mask, missing)
     unmarked = cv.bitwise_and(aligned, aligned, mask=visible)

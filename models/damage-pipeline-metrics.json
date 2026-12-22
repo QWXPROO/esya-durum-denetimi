@@ -1,0 +1,635 @@
+{
+  "summary": {
+    "baseline": {
+      "cases": 32,
+      "correct_detection": 26,
+      "correct_subtype": 10,
+      "damaged_cases": 23,
+      "inconclusive": 1
+    },
+    "learning": {
+      "cases": 32,
+      "correct_detection": 29,
+      "correct_subtype": 20,
+      "damaged_cases": 23,
+      "inconclusive": 1
+    }
+  },
+  "cases": [
+    {
+      "name": "synthetic-keyboard-appearance",
+      "expected": "appearance",
+      "baseline": {
+        "status": "cover",
+        "findings": 0,
+        "subtypes": [],
+        "learned": []
+      },
+      "learning": {
+        "status": "cover",
+        "findings": 0,
+        "subtypes": [],
+        "learned": []
+      }
+    },
+    {
+      "name": "synthetic-keyboard-scratch",
+      "expected": "scratch",
+      "baseline": {
+        "status": "damage",
+        "findings": 1,
+        "subtypes": [
+          "scratch"
+        ],
+        "learned": []
+      },
+      "learning": {
+        "status": "damage",
+        "findings": 1,
+        "subtypes": [
+          "scratch"
+        ],
+        "learned": [
+          "Çizik veya çatlak"
+        ]
+      }
+    },
+    {
+      "name": "synthetic-keyboard-dent",
+      "expected": "dent",
+      "baseline": {
+        "status": "damage",
+        "findings": 1,
+        "subtypes": [],
+        "learned": []
+      },
+      "learning": {
+        "status": "damage",
+        "findings": 1,
+        "subtypes": [
+          "dent"
+        ],
+        "learned": [
+          "Ezilme"
+        ]
+      }
+    },
+    {
+      "name": "synthetic-keyboard-tear",
+      "expected": "tear",
+      "baseline": {
+        "status": "damage",
+        "findings": 1,
+        "subtypes": [
+          "tear"
+        ],
+        "learned": []
+      },
+      "learning": {
+        "status": "damage",
+        "findings": 1,
+        "subtypes": [
+          "tear"
+        ],
+        "learned": [
+          "Yırtılma"
+        ]
+      }
+    },
+    {
+      "name": "synthetic-headphones-appearance",
+      "expected": "appearance",
+      "baseline": {
+        "status": "clean",
+        "findings": 0,
+        "subtypes": [],
+        "learned": []
+      },
+      "learning": {
+        "status": "clean",
+        "findings": 0,
+        "subtypes": [],
+        "learned": []
+      }
+    },
+    {
+      "name": "synthetic-headphones-scratch",
+      "expected": "scratch",
+      "baseline": {
+        "status": "damage",
+        "findings": 1,
+        "subtypes": [
+          "scratch"
+        ],
+        "learned": []
+      },
+      "learning": {
+        "status": "damage",
+        "findings": 1,
+        "subtypes": [
+          "scratch"
+        ],
+        "learned": [
+          "Çizik veya çatlak"
+        ]
+      }
+    },
+    {
+      "name": "synthetic-headphones-dent",
+      "expected": "dent",
+      "baseline": {
+        "status": "damage",
+        "findings": 1,
+        "subtypes": [],
+        "learned": []
+      },
+      "learning": {
+        "status": "damage",
+        "findings": 1,
+        "subtypes": [
+          "dent"
+        ],
+        "learned": [
+          "Ezilme"
+        ]
+      }
+    },
+    {
+      "name": "synthetic-headphones-tear",
+      "expected": "tear",
+      "baseline": {
+        "status": "damage",
+        "findings": 1,
+        "subtypes": [
+          "tear"
+        ],
+        "learned": []
+      },
+      "learning": {
+        "status": "damage",
+        "findings": 1,
+        "subtypes": [
+          "tear"
+        ],
+        "learned": [
+          "Yırtılma"
+        ]
+      }
+    },
+    {
+      "name": "synthetic-paper-appearance",
+      "expected": "appearance",
+      "baseline": {
+        "status": "clean",
+        "findings": 0,
+        "subtypes": [],
+        "learned": []
+      },
+      "learning": {
+        "status": "clean",
+        "findings": 0,
+        "subtypes": [],
+        "learned": []
+      }
+    },
+    {
+      "name": "synthetic-paper-scratch",
+      "expected": "scratch",
+      "baseline": {
+        "status": "damage",
+        "findings": 1,
+        "subtypes": [
+          "scratch"
+        ],
+        "learned": []
+      },
+      "learning": {
+        "status": "damage",
+        "findings": 1,
+        "subtypes": [
+          "scratch"
+        ],
+        "learned": [
+          "Çizik veya çatlak"
+        ]
+      }
+    },
+    {
+      "name": "synthetic-paper-dent",
+      "expected": "dent",
+      "baseline": {
+        "status": "clean",
+        "findings": 0,
+        "subtypes": [],
+        "learned": []
+      },
+      "learning": {
+        "status": "damage",
+        "findings": 1,
+        "subtypes": [
+          "dent"
+        ],
+        "learned": [
+          "Ezilme"
+        ]
+      }
+    },
+    {
+      "name": "synthetic-paper-tear",
+      "expected": "tear",
+      "baseline": {
+        "status": "damage",
+        "findings": 1,
+        "subtypes": [
+          "tear"
+        ],
+        "learned": []
+      },
+      "learning": {
+        "status": "damage",
+        "findings": 1,
+        "subtypes": [
+          "tear"
+        ],
+        "learned": [
+          "Yırtılma"
+        ]
+      }
+    },
+    {
+      "name": "bottle-good.png-light",
+      "expected": "clean",
+      "baseline": {
+        "status": "clean",
+        "findings": 0,
+        "subtypes": [],
+        "learned": []
+      },
+      "learning": {
+        "status": "clean",
+        "findings": 0,
+        "subtypes": [],
+        "learned": []
+      }
+    },
+    {
+      "name": "bottle-good.png-simulated-scratch",
+      "expected": "scratch",
+      "baseline": {
+        "status": "damage",
+        "findings": 1,
+        "subtypes": [],
+        "learned": []
+      },
+      "learning": {
+        "status": "damage",
+        "findings": 1,
+        "subtypes": [
+          "scratch"
+        ],
+        "learned": [
+          "Çizik veya çatlak"
+        ]
+      }
+    },
+    {
+      "name": "bottle-good.png-simulated-dent-125",
+      "expected": "dent",
+      "baseline": {
+        "status": "clean",
+        "findings": 0,
+        "subtypes": [],
+        "learned": []
+      },
+      "learning": {
+        "status": "damage",
+        "findings": 1,
+        "subtypes": [
+          "dent"
+        ],
+        "learned": [
+          "Ezilme"
+        ]
+      }
+    },
+    {
+      "name": "bottle-good.png-simulated-dent-180",
+      "expected": "dent",
+      "baseline": {
+        "status": "damage",
+        "findings": 1,
+        "subtypes": [],
+        "learned": []
+      },
+      "learning": {
+        "status": "damage",
+        "findings": 1,
+        "subtypes": [
+          "dent"
+        ],
+        "learned": [
+          "Ezilme"
+        ]
+      }
+    },
+    {
+      "name": "bottle-good.png-simulated-tear",
+      "expected": "tear",
+      "baseline": {
+        "status": "damage",
+        "findings": 1,
+        "subtypes": [
+          "tear"
+        ],
+        "learned": []
+      },
+      "learning": {
+        "status": "damage",
+        "findings": 1,
+        "subtypes": [
+          "tear"
+        ],
+        "learned": [
+          "Yırtılma"
+        ]
+      }
+    },
+    {
+      "name": "metal-nut-good.png-light",
+      "expected": "clean",
+      "baseline": {
+        "status": "clean",
+        "findings": 0,
+        "subtypes": [],
+        "learned": []
+      },
+      "learning": {
+        "status": "clean",
+        "findings": 0,
+        "subtypes": [],
+        "learned": []
+      }
+    },
+    {
+      "name": "metal-nut-good.png-simulated-scratch",
+      "expected": "scratch",
+      "baseline": {
+        "status": "damage",
+        "findings": 1,
+        "subtypes": [],
+        "learned": []
+      },
+      "learning": {
+        "status": "damage",
+        "findings": 1,
+        "subtypes": [
+          "scratch"
+        ],
+        "learned": [
+          "Çizik veya çatlak"
+        ]
+      }
+    },
+    {
+      "name": "metal-nut-good.png-simulated-dent-125",
+      "expected": "dent",
+      "baseline": {
+        "status": "clean",
+        "findings": 0,
+        "subtypes": [],
+        "learned": []
+      },
+      "learning": {
+        "status": "clean",
+        "findings": 0,
+        "subtypes": [],
+        "learned": []
+      }
+    },
+    {
+      "name": "metal-nut-good.png-simulated-dent-180",
+      "expected": "dent",
+      "baseline": {
+        "status": "damage",
+        "findings": 1,
+        "subtypes": [],
+        "learned": []
+      },
+      "learning": {
+        "status": "damage",
+        "findings": 1,
+        "subtypes": [],
+        "learned": []
+      }
+    },
+    {
+      "name": "metal-nut-good.png-simulated-tear",
+      "expected": "tear",
+      "baseline": {
+        "status": "damage",
+        "findings": 1,
+        "subtypes": [
+          "tear"
+        ],
+        "learned": []
+      },
+      "learning": {
+        "status": "damage",
+        "findings": 1,
+        "subtypes": [
+          "tear"
+        ],
+        "learned": [
+          "Yırtılma"
+        ]
+      }
+    },
+    {
+      "name": "screw-good.png-light",
+      "expected": "clean",
+      "baseline": {
+        "status": "clean",
+        "findings": 0,
+        "subtypes": [],
+        "learned": []
+      },
+      "learning": {
+        "status": "clean",
+        "findings": 0,
+        "subtypes": [],
+        "learned": []
+      }
+    },
+    {
+      "name": "screw-good.png-simulated-scratch",
+      "expected": "scratch",
+      "baseline": {
+        "status": "damage",
+        "findings": 1,
+        "subtypes": [],
+        "learned": []
+      },
+      "learning": {
+        "status": "damage",
+        "findings": 1,
+        "subtypes": [
+          "scratch"
+        ],
+        "learned": [
+          "Çizik veya çatlak"
+        ]
+      }
+    },
+    {
+      "name": "screw-good.png-simulated-dent-125",
+      "expected": "dent",
+      "baseline": {
+        "status": "clean",
+        "findings": 0,
+        "subtypes": [],
+        "learned": []
+      },
+      "learning": {
+        "status": "damage",
+        "findings": 1,
+        "subtypes": [
+          "dent"
+        ],
+        "learned": [
+          "Ezilme"
+        ]
+      }
+    },
+    {
+      "name": "screw-good.png-simulated-dent-180",
+      "expected": "dent",
+      "baseline": {
+        "status": "damage",
+        "findings": 1,
+        "subtypes": [],
+        "learned": []
+      },
+      "learning": {
+        "status": "damage",
+        "findings": 1,
+        "subtypes": [
+          "dent"
+        ],
+        "learned": [
+          "Ezilme"
+        ]
+      }
+    },
+    {
+      "name": "screw-good.png-simulated-tear",
+      "expected": "tear",
+      "baseline": {
+        "status": "clean",
+        "findings": 0,
+        "subtypes": [],
+        "learned": []
+      },
+      "learning": {
+        "status": "clean",
+        "findings": 0,
+        "subtypes": [],
+        "learned": []
+      }
+    },
+    {
+      "name": "keyboard.jpg-light",
+      "expected": "clean",
+      "baseline": {
+        "status": "inconclusive",
+        "reason": "foreground"
+      },
+      "learning": {
+        "status": "inconclusive",
+        "reason": "foreground"
+      }
+    },
+    {
+      "name": "camera-pecete",
+      "expected": "tear",
+      "baseline": {
+        "status": "damage",
+        "findings": 3,
+        "subtypes": [
+          "tear",
+          "tear"
+        ],
+        "learned": []
+      },
+      "learning": {
+        "status": "damage",
+        "findings": 3,
+        "subtypes": [
+          "tear",
+          "tear",
+          "dent"
+        ],
+        "learned": [
+          "Yırtılma",
+          "Yırtılma",
+          "Ezilme"
+        ]
+      }
+    },
+    {
+      "name": "camera-pecete3",
+      "expected": "tear",
+      "baseline": {
+        "status": "damage",
+        "findings": 2,
+        "subtypes": [
+          "tear",
+          "tear"
+        ],
+        "learned": []
+      },
+      "learning": {
+        "status": "damage",
+        "findings": 2,
+        "subtypes": [
+          "tear",
+          "tear"
+        ],
+        "learned": [
+          "Yırtılma"
+        ]
+      }
+    },
+    {
+      "name": "camera-inceleme",
+      "expected": "clean",
+      "baseline": {
+        "status": "clean",
+        "findings": 0,
+        "subtypes": [],
+        "learned": []
+      },
+      "learning": {
+        "status": "clean",
+        "findings": 0,
+        "subtypes": [],
+        "learned": []
+      }
+    },
+    {
+      "name": "camera-same-device-angle",
+      "expected": "clean",
+      "baseline": {
+        "status": "clean",
+        "findings": 0,
+        "subtypes": [],
+        "learned": []
+      },
+      "learning": {
+        "status": "clean",
+        "findings": 0,
+        "subtypes": [],
+        "learned": []
+      }
+    }
+  ]
+}
