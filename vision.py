@@ -775,8 +775,8 @@ def compare_photos(reference: np.ndarray, current: np.ndarray, *, inspect_overla
         foreground_after_percent=round(100 * cur_area / current_mask.size, 2),
     )
     methods = ("Özellik eşleştirme", "Özellik eşleştirme (benzerlik)", "Özellik eşleştirme (sağlam küme)", "Nesne sınırı")
-    if all(bars_removed.values()):
-        methods += ("Ekran görüntüsü hizalaması",)
+    if before_gray.shape == after_gray.shape:
+        methods += ("Ekran görüntüsü hizalaması" if all(bars_removed.values()) else "Yakın kadraj hizalaması",)
     for method in methods:
         attempt = {"method": method}
         diagnostics["attempts"].append(attempt)
@@ -784,8 +784,12 @@ def compare_photos(reference: np.ndarray, current: np.ndarray, *, inspect_overla
         try:
             if method == "Nesne sınırı":
                 transform, inliers, alignment = register_outline(before_gray, after_gray, reference_mask, current_mask)
-            elif method == "Ekran görüntüsü hizalaması":
-                transform, inliers = register_almost_identical(before_gray, after_gray, reference_mask, current_mask)
+            elif method in ("Ekran görüntüsü hizalaması", "Yakın kadraj hizalaması"):
+                if cur_area < ref_area:
+                    reverse, inliers = register_almost_identical(after_gray, before_gray, current_mask, reference_mask)
+                    transform = np.linalg.inv(reverse)
+                else:
+                    transform, inliers = register_almost_identical(before_gray, after_gray, reference_mask, current_mask)
                 alignment = method
             else:
                 transform, inliers = register(
@@ -809,8 +813,21 @@ def compare_photos(reference: np.ndarray, current: np.ndarray, *, inspect_overla
         limited = overlap < required_iou or coverage < 0.65
         # When one segmentation spills or loses a part, require strong feature
         # support and near-containment before examining only the shared area.
-        screenshot = method == "Ekran görüntüsü hizalaması"
+        screenshot = method in ("Ekran görüntüsü hizalaması", "Yakın kadraj hizalaması")
         enough_local = (inliers >= 20 or screenshot) and containment >= .88 and coverage >= .50
+        if screenshot and not enough_local and containment >= .95 and coverage >= .30:
+            # A nearly identical recording can have a mask that accidentally
+            # includes surrounding texture. Use the smaller, compact object
+            # region only after strict template alignment and containment.
+            smaller = reference_mask if ref_area <= cur_area else current_mask
+            x, y, w, h = cv.boundingRect(smaller)
+            mask_area = cv.countNonZero(smaller)
+            compact = mask_area / max(1, w*h) >= .68
+            centered = abs(x+w/2-smaller.shape[1]/2) <= .22*smaller.shape[1] and abs(y+h/2-smaller.shape[0]/2) <= .22*smaller.shape[0]
+            inside = min(x,y,smaller.shape[1]-x-w,smaller.shape[0]-y-h) >= 5
+            enough_local = compact and centered and inside and mask_area >= .06*smaller.size
+            if enough_local:
+                diagnostics["mask_disagreement_recovered"] = True
         if limited and not enough_local:
             attempt.update(status="rejected", reason="Ortak nesne alanı yetersiz.")
             continue

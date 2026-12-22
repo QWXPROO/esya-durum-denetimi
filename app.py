@@ -306,7 +306,10 @@ def show_comparison(result, *, profile=None, ui_key="photo") -> None:
     filtered = result.diagnostics.get("local_shift_filtered_regions", 0)
     if filtered:
         st.info(f"{filtered} bölgede mevcut desenin açıyla yer değiştirdiği görüldü.")
-    if result.limited:
+    if result.diagnostics.get("mask_disagreement_recovered"):
+        st.warning("Nesne sınırları iki çekimde farklı bulundu. Eşleşen güvenilir yüzey incelendi. "
+                   "Nesnenin diğer bölümleri ve kenarları için sonuç verilmedi.")
+    elif result.limited:
         st.warning("Fotoğrafların yalnızca güvenle örtüşen bölümü incelendi. Nesne kenarları ve diğer bölgeler değerlendirme dışında.")
     findings = getattr(result, "findings", ())
     overlays = sum(finding.kind == OVERLAY_KIND for finding in findings)

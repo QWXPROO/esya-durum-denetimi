@@ -86,6 +86,8 @@ py -3 -m unittest -v test_inspection
 - Otomatik sonuç belirsizse nedeni ve iki çekimi ekranda inceleyebilirsin.
 - Regresyon seti düz kutu, perspektif değişimi, maske taşması, peçetede delik ve kenar yırtığı, kulaklık biçimi, etiket ve gölge, farklı nesne, aynı dosyanın tekrarı ve yerel dosya yükleme senaryolarını kapsar.
 
+- Yakın kadraj hizalaması, birbirine çok yakın görüntülerde katı şablon ve yüzey eşleşmesiyle maskelerin alana göre uyuşmadığı durumlarda küçük, güvenilir ortak bölgeyi inceleyebilir. Bu kısmi sonuçta maskenin dışındaki bölümler ve kenarlar değerlendirme dışında gösterilir.
+
 ## Yapısal bulgular
 
 - Fotoğraf ve video karşılaştırmasında güçlü renk/parlaklık değişimi ile yeni düz kenarlar birlikte görüldüğünde, banknot veya kâğıt benzeri dikdörtgen ek malzeme olası örtülme olarak işaretlenir. Örtülen bölüm yapısal analizden çıkarılır, açık yüzeydeki adaylar değerlendirilir.

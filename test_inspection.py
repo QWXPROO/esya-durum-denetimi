@@ -286,6 +286,33 @@ class Inspection(unittest.TestCase):
         self.assertFalse(result.marked_view[355, 337].any())
         self.assertEqual(result.region_count, 0)
 
+    def test_nearly_identical_captures_recover_large_mask_disagreement(self):
+        before = np.full((360, 320, 3), (42, 45, 49), np.uint8)
+        reference_mask = np.zeros(before.shape[:2], np.uint8)
+        cv.rectangle(reference_mask, (95, 125), (224, 224), 255, -1)
+        before[reference_mask > 0] = (170, 175, 180)
+        cv.line(before, (99, 195), (220, 195), (45, 49, 54), 3)
+        cv.putText(before, "CASE", (115, 169), cv.FONT_HERSHEY_SIMPLEX, .65, (65, 65, 65), 2)
+        cv.circle(before, (160, 145), 5, (210, 210, 210), -1)
+        cv.line(before, (16, 300), (260, 19), (150, 150, 155), 2)
+        transform = np.float32([[1, 0, 5], [0, 1, 7]])
+        after = cv.warpAffine(before, transform, before.shape[1::-1], borderValue=(42, 45, 49))
+        after_mask = cv.warpAffine(reference_mask, transform, reference_mask.shape[::-1], flags=cv.INTER_NEAREST)
+        cv.rectangle(after_mask, (40, 70), (240, 235), 255, -1)
+        for old, new, first, second in ((before, after, reference_mask, after_mask),
+                                        (after, before, after_mask, reference_mask)):
+            with patch("vision.foreground_mask", side_effect=[first, second]), \
+                    patch("vision.register", side_effect=RetakeRequired("Synthetic low texture")), \
+                    patch("vision.register_outline", side_effect=RetakeRequired("Synthetic mask discrepancy")):
+                result = compare_photos(old, new)
+            self.assertEqual(result.alignment, "Yakın kadraj hizalaması")
+            self.assertTrue(result.limited)
+            self.assertTrue(result.diagnostics["mask_disagreement_recovered"])
+            self.assertGreater(result.coverage, .30)
+            self.assertLess(result.coverage, .50)
+            self.assertEqual(result.region_count, 0)
+            self.assertFalse(result.common_view[80, 60].any())
+
     def test_reference_mask_reports_which_photo_to_replace(self):
         blank = np.full_like(scene(), 110)
         with self.assertRaises(RetakeRequired) as rejected:
