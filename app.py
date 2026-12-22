@@ -306,7 +306,10 @@ def show_comparison(result, *, profile=None, ui_key="photo") -> None:
     filtered = result.diagnostics.get("local_shift_filtered_regions", 0)
     if filtered:
         st.info(f"{filtered} bölgede mevcut desenin açıyla yer değiştirdiği görüldü.")
-    if result.diagnostics.get("mask_disagreement_recovered"):
+    if result.diagnostics.get("refined_common_pixels"):
+        st.warning("Nesne sınırları her iki görüntüde yeniden çıkarıldı. Güvenilir ortak iç yüzey genişletildi. "
+                   "Sınırların kesinliği düşük olduğundan kenar kaybı değerlendirilmedi.")
+    elif result.diagnostics.get("mask_disagreement_recovered"):
         st.warning("Nesne sınırları iki çekimde farklı bulundu. Eşleşen güvenilir yüzey incelendi. "
                    "Nesnenin diğer bölümleri ve kenarları için sonuç verilmedi.")
     elif result.limited:
@@ -354,6 +357,11 @@ def show_comparison(result, *, profile=None, ui_key="photo") -> None:
                         f"Model skoru {finding.learned_score:.2f}.")
     with st.expander("Hizalama ayrıntıları"):
         st.caption(f"{result.alignment} · Ortak görünüm %{result.coverage * 100:.1f}")
+        if result.diagnostics.get("refined_common_pixels"):
+            details = result.diagnostics
+            st.caption(f"İlk ortak maske %{100 * details['initial_common_coverage']:.1f}. "
+                       f"Güvenli analiz alanı {details['initial_analysis_pixels']:,} → "
+                       f"{details['refined_analysis_pixels']:,} piksel.")
         st.image(result.common_view, channels="BGR", alt="İki çekimin karşılaştırıldığı ortak nesne yüzeyi")
 
 

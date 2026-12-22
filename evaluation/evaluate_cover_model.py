@@ -6,7 +6,7 @@ from pathlib import Path
 import cv2 as cv
 import numpy as np
 
-from test_inspection import rotated, scene
+from tests.test_inspection import rotated, scene
 from vision import OVERLAY_KIND, RetakeRequired, compare_photos, foreground_mask, resize_for_analysis
 
 

@@ -8,7 +8,7 @@ import numpy as np
 
 from damage_learning import (DAMAGE_LABELS, FEATURE_COUNT, MIN_DAMAGE_SCORE, MIN_NEW_DENT_SCORE, MODEL_PATH,
                              damage_features, damage_probabilities, dent_regions, softmax)
-from train_cover_model import TRAIN_FAMILIES, HELD_OUT_FAMILIES, product
+from training.train_cover_model import TRAIN_FAMILIES, HELD_OUT_FAMILIES, product
 
 
 def make_example(family, kind, rng):
@@ -234,5 +234,5 @@ if __name__ == "__main__":
     parser.add_argument("--seed", type=int, default=73)
     args=parser.parse_args()
     report=train(args.examples,args.seed)
-    Path("models/damage-model-metrics.json").write_text(json.dumps(report,ensure_ascii=False,indent=2)+"\n",encoding="utf-8")
+    (Path(__file__).resolve().parents[1] / "evaluation/results/damage-model-metrics.json").write_text(json.dumps(report,ensure_ascii=False,indent=2)+"\n",encoding="utf-8")
     print(json.dumps(report,ensure_ascii=False,indent=2))

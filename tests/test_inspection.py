@@ -14,7 +14,7 @@ import evidence
 from vision import OVERLAY_KIND, Comparison, marked_cover_candidate, compare_photos, overlay_candidates, contour_losses, explains_local_shift, Finding, foreground_mask, RetakeRequired, trim_black_bars
 from video_analysis import Frame, VideoView, qualify_views, agrees, sample_video, review_videos
 
-APP = Path(__file__).resolve().parent / "app.py"
+APP = Path(__file__).resolve().parents[1] / "app.py"
 
 def scene():
     # A curved, nonrectangular silhouette with holes and stable surface detail.
@@ -90,7 +90,7 @@ class Inspection(unittest.TestCase):
                 self.assertEqual(result.area_percent, 0)
 
     def test_learned_damage_types_and_previously_missed_dent(self):
-        from train_damage_model import make_example
+        from training.train_damage_model import make_example
 
         rng = np.random.default_rng(482)
         cases = {}
@@ -110,7 +110,7 @@ class Inspection(unittest.TestCase):
         self.assertTrue(all(finding.kind == OVERLAY_KIND for finding in unchanged.findings))
 
     def test_damage_learning_result_is_visible_in_photo_interface(self):
-        from train_damage_model import make_example
+        from training.train_damage_model import make_example
 
         rng = np.random.default_rng(482)
         for family in ("keyboard", "headphones", "paper"):
@@ -312,6 +312,27 @@ class Inspection(unittest.TestCase):
             self.assertLess(result.coverage, .50)
             self.assertEqual(result.region_count, 0)
             self.assertFalse(result.common_view[80, 60].any())
+
+    def test_contour_refinement_recovers_object_interior(self):
+        from vision import refine_disagreeing_masks
+
+        before = np.full((360, 320, 3), (40, 45, 50), np.uint8)
+        actual = np.zeros(before.shape[:2], np.uint8)
+        cv.ellipse(actual, (160, 180), (70, 78), 0, 0, 360, 255, -1)
+        y, x = np.indices(actual.shape)
+        shading = np.clip(170 + 32*np.cos((x-150)/35) - 35*(y-180)/100, 0, 255).astype(np.uint8)
+        before[actual > 0] = np.repeat(shading[:, :, None], 3, axis=2)[actual > 0]
+        cv.line(before, (93, 192), (227, 192), (65, 70, 75), 2)
+        seed = actual.copy()
+        seed[196:] = 0
+        after = np.clip(before.astype(float)*.94+3, 0, 255).astype(np.uint8)
+        result = refine_disagreeing_masks(before, after, seed)
+        self.assertIsNotNone(result)
+        first, second, common = result
+        self.assertGreater(cv.countNonZero(common), 1.25*cv.countNonZero(seed))
+        self.assertGreater(cv.countNonZero(common & actual)/cv.countNonZero(common), .95)
+        self.assertGreater(cv.countNonZero(common & actual)/cv.countNonZero(actual), .85)
+        self.assertGreater(cv.countNonZero(common)/max(cv.countNonZero(first),cv.countNonZero(second)), .88)
 
     def test_reference_mask_reports_which_photo_to_replace(self):
         blank = np.full_like(scene(), 110)

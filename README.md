@@ -9,15 +9,15 @@ Bu dal, önce/sonra görüntülerinin ortak alanındaki değişim adaylarını i
 Eğitim ve değerlendirme:
 
 ```powershell
-py -3 -m train_cover_model
-py -3 -m evaluate_cover_model
-py -3 -m unittest -v test_inspection
+py -3 -m training.train_cover_model
+py -3 -m evaluation.evaluate_cover_model
+py -3 -m unittest -v tests.test_inspection
 ```
 
 - Eğitim görüntüleri programla oluşturulur. Kutu, telefon, fare ve şişe biçimleri kullanılır. Klavye, kulaklık ve kâğıt biçimleri eğitim dışında tutulur. Her örneğin eklenen örtü, çizik/bozulma veya ışık değişimi etiketi üretim sırasında bilinir.
-- Eğitilmiş model `models/cover-model.npz` dosyasındadır. `models/cover-model-metrics.json` aday düzeyindeki sonuçları içerir. 343 eğitim adayı ve 128 bağımsız sentetik test adayında, 43/48 örtülme adayı bulunmuştur; 80 diğer adayın hiçbiri örtülme olarak sınıflandırılmamıştır.
-- `models/cover-pipeline-metrics.json` tüm fotoğraf karşılaştırma akışındaki 19 kontrollü senaryoyu içerir. Yalnız kurallarla 13, öğrenilen sınıflandırma ile 17 senaryo beklenen sınıfa ulaştı. Küçük kart, yuvarlak örtü, şişe ve metal somundaki sentetik örtüler düzeldi. Vida üzerindeki örtü kaçırıldı ve klavye görüntüsü segmentasyonda belirsiz kaldı.
-- Ek yerel testler var olan gerçek ürün görüntülerine kontrollü değişiklik ekler. Kaynak görüntüleri eğitim modeline katılmaz ve bu depoda dağıtılmaz. Örnek veri erişim kaynağı aşağıdaki MVTec AD ve Wikimedia bağlantılarıdır. Benzer görsellere erişimi olanlar `py -3 -m evaluate_cover_model --real-samples KLASOR` ile ek denemeleri yapabilir.
+- Eğitilmiş model `models/cover-model.npz` dosyasındadır. `evaluation/results/cover-model-metrics.json` aday düzeyindeki sonuçları içerir. 343 eğitim adayı ve 128 bağımsız sentetik test adayında, 43/48 örtülme adayı bulunmuştur; 80 diğer adayın hiçbiri örtülme olarak sınıflandırılmamıştır.
+- `evaluation/results/cover-pipeline-metrics.json` tüm fotoğraf karşılaştırma akışındaki 19 kontrollü senaryoyu içerir. Yalnız kurallarla 13, öğrenilen sınıflandırma ile 17 senaryo beklenen sınıfa ulaştı. Küçük kart, yuvarlak örtü, şişe ve metal somundaki sentetik örtüler düzeldi. Vida üzerindeki örtü kaçırıldı ve klavye görüntüsü segmentasyonda belirsiz kaldı.
+- Ek yerel testler var olan gerçek ürün görüntülerine kontrollü değişiklik ekler. Kaynak görüntüleri eğitim modeline katılmaz ve bu depoda dağıtılmaz. Örnek veri erişim kaynağı aşağıdaki MVTec AD ve Wikimedia bağlantılarıdır. Benzer görsellere erişimi olanlar `py -3 -m evaluation.evaluate_cover_model --real-samples KLASOR` ile ek denemeleri yapabilir.
 - Bu sonuçlar sınırlı ve çoğunlukla sentetik örneklerin ölçümüdür. Gerçek hasar doğruluğunu, her ürün türünü veya fiziksel örtülmeler için genel başarı oranını temsil etmez. Model örtülme adaylarını değerlendirir. Çizik, çatlak ve kenar kaybı konusunda OpenCV'nin mevcut yapısal analizi çalışır.
 
 ## Geliştirme dalı: öğrenilen hasar türleri
@@ -27,14 +27,22 @@ py -3 -m unittest -v test_inspection
 Ezilme için ayrıca karşıt yönlü yerel gölgeleme (aydınlık ve koyu bölgenin beraberliği) aranır. Yeni bir aday eklenmesi için ortak görünüm en az %95, hizalama yeterli ve model skoru en az 0,90 olmalıdır. Bu sınır, farklı açılardan görünen 3B yüzeylerin hatalı ezilme üretmesini azaltır. Kural tabanlı bulgular korunur. Öğrenilen örtülme ve hasar modelleri dosyaları mevcut değilse uygulamanın OpenCV tabanlı analizi çalışır.
 
 ```powershell
-py -3 -m train_damage_model
-py -3 -m evaluate_damage_model
-py -3 -m unittest -v test_inspection
+py -3 -m training.train_damage_model
+py -3 -m evaluation.evaluate_damage_model
+py -3 -m unittest -v tests.test_inspection
 ```
 
-- Eğitimde 762 etiketli sentetik bölge (gerçek çıkışa benzetilmiş OpenCV adayları dahil) kullanıldı. Eğitimden ayrı klavye, kulaklık ve kâğıt biçimlerinde 292 adayın 280'i doğru sınıflandırıldı, 4'ü yanlış sınıflandırıldı, 8'inde model eşiği sağlanmadı. `models/damage-model-metrics.json` ayrıntılı sınıf matrisi ve yeni ezilme eşiği kontrolünü içerir.
-- Fotoğraf akışında 32 kontrollü senaryoda doğru hasar-var/yok sonucu 26'dan 29'a, beklenen hasar türünün bulunması 23 hasarlı senaryoda 10'dan 20'ye çıktı. `models/damage-pipeline-metrics.json` her denemeyi içerir. Burada önceki örtülme modeli her iki sürümde de açıktır. Şişe, metal somun ve vida gerçek fotoğraflarına yapay çizik, gölgeleme ve kenar kaybı eklenmiş denemeler ile kullanıcı çekimlerinden bilinen peçete yırtığı ve değişmeyen cihaz örnekleri kullanıldı. Kaynak fotoğraflar depoya gönderilmedi.
+- Eğitimde 762 etiketli sentetik bölge (gerçek çıkışa benzetilmiş OpenCV adayları dahil) kullanıldı. Eğitimden ayrı klavye, kulaklık ve kâğıt biçimlerinde 292 adayın 280'i doğru sınıflandırıldı, 4'ü yanlış sınıflandırıldı, 8'inde model eşiği sağlanmadı. `evaluation/results/damage-model-metrics.json` ayrıntılı sınıf matrisi ve yeni ezilme eşiği kontrolünü içerir.
+- Fotoğraf akışında 32 kontrollü senaryoda doğru hasar-var/yok sonucu 26'dan 29'a, beklenen hasar türünün bulunması 23 hasarlı senaryoda 10'dan 20'ye çıktı. `evaluation/results/damage-pipeline-metrics.json` her denemeyi içerir. Burada önceki örtülme modeli her iki sürümde de açıktır. Şişe, metal somun ve vida gerçek fotoğraflarına yapay çizik, gölgeleme ve kenar kaybı eklenmiş denemeler ile kullanıcı çekimlerinden bilinen peçete yırtığı ve değişmeyen cihaz örnekleri kullanıldı. Kaynak fotoğraflar depoya gönderilmedi.
 - Metal somunda zayıf ezilme ve vidada küçük kenar kaybı kaçırılabilir. Tam kadrajı kaplayan klavye fotoğrafında nesne ayrımı belirsiz kalmıştır. Sentetik hasar ve görüntüdeki gölgeleme gerçek fiziksel ezilme derinliğini ölçmez. Model skoru kalibre edilmiş doğruluk olasılığı değildir. Gerçek ürünlerin etiketlenmiş çok sayıda önce/sonra çekimiyle daha kapsamlı doğrulama gerekir.
+
+## Proje klasörleri
+
+- Kök klasörde uygulama ve görüntü işleme modülleri bulunur. Streamlit giriş noktası `app.py` dosyasıdır.
+- `models/` yalnız eğitilmiş model ağırlıklarını ve model lisansını içerir.
+- `training/` iki modelin tekrar üretilebilen eğitim kodlarını içerir.
+- `evaluation/` değerlendirme kodları, `evaluation/results/` ise test ölçümleridir.
+- `tests/` otomatik testler, `examples/` sentetik fotoğraf çifti ve `docs/` resimli proje tanıtımı için kullanılır.
 
 ## Windows ve VS Code
 
@@ -74,10 +82,10 @@ Model kaynağı [OpenCV Zoo MobileNetV2](https://huggingface.co/opencv/image_cla
 - `product_recognition.py` hazır modeli çalıştırır ve ürün profillerini içerir.
 - `vision.py` GrabCut ile nesneyi ayırır. SIFT/RANSAC ile hizalar ve az dokulu yüzeylerde sınır hizalamasını dener. Yalnız ortak alanda yapısal değişim adayları üretir.
 - `evidence.py` kamera JPEG'lerini işlenmeden saklayan ZIP, UTC kabul zamanları, SHA-256 fotoğraf özetleri ve HMAC-SHA256 kayıt doğrulaması üretir.
-- `test_inspection.py` yapay görüntü, paket bütünlüğü ve Streamlit regresyonlarını test eder.
+- `tests/test_inspection.py` yapay görüntü, paket bütünlüğü ve Streamlit regresyonlarını test eder.
 
 ```powershell
-py -3 -m unittest -v test_inspection
+py -3 -m unittest -v tests.test_inspection
 ```
 
 ## Karşılaştırma sonucu
@@ -86,6 +94,8 @@ py -3 -m unittest -v test_inspection
 - Otomatik sonuç belirsizse nedeni ve iki çekimi ekranda inceleyebilirsin.
 - Regresyon seti düz kutu, perspektif değişimi, maske taşması, peçetede delik ve kenar yırtığı, kulaklık biçimi, etiket ve gölge, farklı nesne, aynı dosyanın tekrarı ve yerel dosya yükleme senaryolarını kapsar.
 
+- Gerçek kulaklık kutusu denemesinde ortak maske oranı %39,3'ten %97,5'e çıktı; güvenli analiz piksel sayısı 11.039'dan 15.597'ye yükseldi. Değişmeyen çekimde bulgu yoktu. Üst ve alt yüzeydeki kontrollü çizik örnekleri bulundu. Bu oran iki yeniden çıkarılmış maskenin örtüşmesidir; fiziksel nesnenin tamamının incelendiğini göstermez.
+- Yakın çekimlerde büyük maske farkı olduğunda kenar konturları ve GrabCut iki görüntüde bağımsız olarak nesnenin ortak iç yüzeyini genişletebilir. İki maske ve yeni bölgenin görsel uyumu kontrol edilir. Yaklaşık sınır çevresinde ek güvenlik payı uygulanır. İlk ve yeni güvenli analiz piksel sayıları arayüzde gösterilir.
 - Yakın kadraj hizalaması, birbirine çok yakın görüntülerde katı şablon ve yüzey eşleşmesiyle maskelerin alana göre uyuşmadığı durumlarda küçük, güvenilir ortak bölgeyi inceleyebilir. Bu kısmi sonuçta maskenin dışındaki bölümler ve kenarlar değerlendirme dışında gösterilir.
 
 ## Yapısal bulgular
@@ -108,11 +118,11 @@ Bu iki görsel programla üretildi. İlk kare sağlam bir yüzeyi, ikinci kareye
 
 | Önce | Sonra |
 | --- | --- |
-| ![Çizgisiz sentetik yüzey](demo-once.png) | ![Sentetik çizik eklenmiş yüzey](demo-sonra.png) |
+| ![Çizgisiz sentetik yüzey](examples/demo-once.png) | ![Sentetik çizik eklenmiş yüzey](examples/demo-sonra.png) |
 
-Önce fotoğrafının kaynağı olarak **Fotoğraf yükle** seç ve `demo-once.png` dosyasını aç. **Sonra çekimine geç** düğmesine bas. Sonra fotoğrafı olarak `demo-sonra.png` dosyasını yükle ve **Ortak alanı analiz et** düğmesine bas. Beklenen bulgu **İnce çizik veya çatlak adayı**.
+Önce fotoğrafının kaynağı olarak **Fotoğraf yükle** seç ve `examples/demo-once.png` dosyasını aç. **Sonra çekimine geç** düğmesine bas. Sonra fotoğrafı olarak `examples/demo-sonra.png` dosyasını yükle ve **Ortak alanı analiz et** düğmesine bas. Beklenen bulgu **İnce çizik veya çatlak adayı**.
 
 ## Resimli proje tanitimi
 
-[Proje tanıtımı ve örnek analizler (PDF)](Esya-Durum-Denetimi-Tanitim.pdf)
+[Proje tanıtımı ve örnek analizler (PDF)](docs/Esya-Durum-Denetimi-Tanitim.pdf)
 

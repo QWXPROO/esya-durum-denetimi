@@ -183,5 +183,5 @@ if __name__ == "__main__":
     parser.add_argument("--seed",type=int,default=42)
     args=parser.parse_args()
     report=train(args.examples,args.seed)
-    Path("models/cover-model-metrics.json").write_text(json.dumps(report,indent=2)+"\n",encoding="utf-8")
+    (Path(__file__).resolve().parents[1] / "evaluation/results/cover-model-metrics.json").write_text(json.dumps(report,indent=2)+"\n",encoding="utf-8")
     print(json.dumps(report,indent=2))

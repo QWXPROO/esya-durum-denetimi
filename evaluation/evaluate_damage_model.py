@@ -7,7 +7,7 @@ from zipfile import ZipFile
 import cv2 as cv
 import numpy as np
 
-from train_damage_model import make_example
+from training.train_damage_model import make_example
 from vision import OVERLAY_KIND, RetakeRequired, compare_photos, foreground_mask, resize_for_analysis
 
 KINDS = ("appearance", "scratch", "dent", "tear")

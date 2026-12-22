@@ -204,6 +204,80 @@ def foreground_mask(image: np.ndarray) -> np.ndarray:
     raise RetakeRequired("Nesne arka plandan ayrılamadı. Eşyanın tamamını göster ve zıt renkli düz zemin kullan.")
 
 
+def refine_nearby_outline(image, seed):
+    """Grow a trusted compact seed using a separate closed contour and GrabCut."""
+    seed_area = cv.countNonZero(seed)
+    if seed_area < 2400:
+        return None
+    gray = cv.cvtColor(image, cv.COLOR_BGR2GRAY)
+    edges = cv.Canny(cv.GaussianBlur(gray, (5, 5), 0), 20, 50)
+    joined = cv.morphologyEx(edges, cv.MORPH_CLOSE, cv.getStructuringElement(cv.MORPH_ELLIPSE, (7, 7)))
+    contours, _ = cv.findContours(joined, cv.RETR_LIST, cv.CHAIN_APPROX_SIMPLE)
+    choices = []
+    for contour in contours:
+        hull = cv.convexHull(contour)
+        candidate = np.zeros_like(seed)
+        cv.drawContours(candidate, [hull], -1, 255, cv.FILLED)
+        area = cv.countNonZero(candidate)
+        overlap = cv.countNonZero(candidate & seed) / seed_area
+        if not 1.15 * seed_area <= area <= 2.0 * seed_area or overlap < .75:
+            continue
+        hull = cv.convexHull(cv.findNonZero(candidate | seed))
+        candidate.fill(0)
+        cv.drawContours(candidate, [hull], -1, 255, cv.FILLED)
+        x, y, w, h = cv.boundingRect(candidate)
+        if cv.countNonZero(candidate) > 2.1 * seed_area or cv.countNonZero(candidate) < .68*w*h:
+            continue
+        if min(x, y, seed.shape[1]-x-w, seed.shape[0]-y-h) < 8:
+            continue
+        choices.append((overlap, candidate))
+    if not choices:
+        return None
+    prior = max(choices, key=lambda item: item[0])[1]
+    width = max(11, min(35, int(round(np.sqrt(seed_area)*.23)) | 1))
+    kernel = np.ones((width, width), np.uint8)
+    labels = np.full(seed.shape, cv.GC_BGD, np.uint8)
+    labels[cv.dilate(prior, kernel) > 0] = cv.GC_PR_BGD
+    labels[prior > 0] = cv.GC_PR_FGD
+    labels[cv.erode(prior, kernel) > 0] = cv.GC_FGD
+    if not np.any(labels == cv.GC_FGD):
+        return None
+    try:
+        cv.grabCut(image, labels, None, None, None, 5, cv.GC_INIT_WITH_MASK)
+    except cv.error:
+        return None
+    mask = np.uint8((labels == cv.GC_FGD) | (labels == cv.GC_PR_FGD))*255
+    count, components, stats, _ = cv.connectedComponentsWithStats(mask)
+    if count < 2:
+        return None
+    largest = 1 + int(np.argmax(stats[1:, cv.CC_STAT_AREA]))
+    mask = np.uint8(components == largest)*255
+    area = cv.countNonZero(mask)
+    if not 1.20*seed_area <= area <= 2.1*seed_area or cv.countNonZero(mask & seed) < .93*seed_area:
+        return None
+    return mask
+
+
+def refine_disagreeing_masks(reference, aligned, seed):
+    """Accept mask growth only if independently segmented views agree locally."""
+    first = refine_nearby_outline(reference, seed)
+    second = refine_nearby_outline(aligned, seed)
+    if first is None or second is None:
+        return None
+    common = first & second
+    area = cv.countNonZero(common)
+    original = cv.countNonZero(seed)
+    if area < 1.25*original or area / max(cv.countNonZero(first), cv.countNonZero(second)) < .88:
+        return None
+    added = (common > 0) & (seed == 0)
+    before, after = [cv.cvtColor(image, cv.COLOR_BGR2GRAY).astype(np.float32) for image in (reference, aligned)]
+    residual = before - after
+    residual -= np.median(residual[seed > 0])
+    if np.percentile(np.abs(residual[added]), 80) > 23:
+        return None
+    return first, second, common
+
+
 def register_outline(reference, current, reference_mask, current_mask):
     """Align a low-texture object only if shape and surface agree after alignment."""
     target_area, source_area = cv.countNonZero(reference_mask), cv.countNonZero(current_mask)
@@ -363,10 +437,33 @@ def register_almost_identical(reference, current, reference_mask, current_mask):
         )
     except cv.error as error:
         raise RetakeRequired(message) from error
-    if not np.isfinite(correction).all() or score < .96:
+    if not np.isfinite(correction).all() or score < .90:
         raise RetakeRequired(message)
     if np.max(np.abs(correction[:, :2] - np.eye(2))) > .07 or np.max(np.abs(correction[:, 2])) > 16:
         raise RetakeRequired(message)
+    if score < .96:
+        # A small new mark may lower ECC even when the rest of the surface
+        # agrees. Refine using distributed, unchanged pixels; the original
+        # images and full common mask remain available to damage detection.
+        preliminary = cv.warpAffine(moved, correction, size, flags=cv.INTER_LINEAR | cv.WARP_INVERSE_MAP)
+        residual = reference.astype(np.float32) - preliminary.astype(np.float32)
+        residual -= np.median(residual[field > 0])
+        outliers = cv.dilate(np.uint8(np.abs(residual) > 22)*255, np.ones((5, 5), np.uint8))
+        reliable = cv.bitwise_and(field, cv.bitwise_not(outliers))
+        if cv.countNonZero(reliable) < .78*cv.countNonZero(field):
+            raise RetakeRequired(message)
+        input_mask = cv.warpAffine(reliable, correction, size, flags=cv.INTER_NEAREST)
+        try:
+            score, correction = cv.findTransformECC(
+                reference, moved, correction, cv.MOTION_AFFINE,
+                (cv.TERM_CRITERIA_COUNT | cv.TERM_CRITERIA_EPS, 60, 1e-5), input_mask, 5,
+            )
+        except cv.error as error:
+            raise RetakeRequired(message) from error
+        if not np.isfinite(correction).all() or score < .96:
+            raise RetakeRequired(message)
+        if np.max(np.abs(correction[:, :2] - np.eye(2))) > .07 or np.max(np.abs(correction[:, 2])) > 16:
+            raise RetakeRequired(message)
     transform = np.vstack((cv.invertAffineTransform(correction), [0, 0, 1])) @ initial
     warped_mask = cv.warpPerspective(current_mask, transform, size, flags=cv.INTER_NEAREST)
     common = cv.bitwise_and(reference_mask, warped_mask)
@@ -849,7 +946,30 @@ def compare_photos(reference: np.ndarray, current: np.ndarray, *, inspect_overla
             code="alignment", diagnostics=diagnostics,
         )
 
+    trusted_seed = None
+    if diagnostics.get("mask_disagreement_recovered"):
+        refined = refine_disagreeing_masks(reference, aligned, common)
+        if refined is not None:
+            diagnostics["initial_common_coverage"] = round(coverage, 3)
+            diagnostics["initial_common_pixels"] = cv.countNonZero(common)
+            trusted_seed = common.copy()
+            reference_mask, aligned_mask, common = refined
+            coverage = cv.countNonZero(common) / max(cv.countNonZero(reference_mask), cv.countNonZero(aligned_mask))
+            diagnostics["refined_common_pixels"] = cv.countNonZero(common)
+            diagnostics["refined_mask_coverage"] = round(coverage, 3)
+            # Recovered contours are approximate; do not evaluate edge losses.
+            limited = True
     safe = cv.erode(common, cv.getStructuringElement(cv.MORPH_ELLIPSE, (13, 13)))
+    if trusted_seed is not None:
+        # The expanded edge is less certain than the original shared surface.
+        # Retain the trusted seed and inspect new interior pixels away from the
+        # reconstructed border, where cast shadows can resemble deformation.
+        margin = max(19, min(37, int(round(np.sqrt(cv.countNonZero(trusted_seed)) * .25)) | 1))
+        stable_interior = cv.erode(common, cv.getStructuringElement(cv.MORPH_ELLIPSE, (margin, margin)))
+        original_interior = cv.erode(trusted_seed, cv.getStructuringElement(cv.MORPH_ELLIPSE, (13, 13)))
+        safe = cv.bitwise_and(safe, cv.bitwise_or(original_interior, stable_interior))
+        diagnostics["initial_analysis_pixels"] = cv.countNonZero(original_interior)
+        diagnostics["refined_analysis_pixels"] = cv.countNonZero(safe)
     if cv.countNonZero(safe) < 1600:
         raise RetakeRequired("İncelenebilen ortak alan çok küçük.", code="small_surface", diagnostics=diagnostics)
     aligned_gray = cv.cvtColor(aligned, cv.COLOR_BGR2GRAY)
