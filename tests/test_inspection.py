@@ -334,6 +334,50 @@ class Inspection(unittest.TestCase):
         self.assertGreater(cv.countNonZero(common & actual)/cv.countNonZero(actual), .85)
         self.assertGreater(cv.countNonZero(common)/max(cv.countNonZero(first),cv.countNonZero(second)), .88)
 
+    def test_adaptive_alignment_across_product_views(self):
+        from evaluation.evaluate_views import cases
+
+        selected = {
+            "synthetic-box-perspective-strong", "synthetic-phone-rotation-28",
+            "synthetic-phone-scale-75", "synthetic-mouse-perspective-strong",
+            "synthetic-bottle-rotation-28", "synthetic-bottle-scale-75",
+            "synthetic-keyboard-perspective-strong", "synthetic-headphones-rotation-12",
+        }
+        for name, before, after, _ in cases():
+            if name not in selected:
+                continue
+            with self.subTest(name=name):
+                result = compare_photos(before, after)
+                self.assertEqual(result.region_count, 0)
+                self.assertGreater(result.coverage, .85)
+
+    def test_closeup_surface_alignment_rejects_unrelated_texture(self):
+        from evaluation.evaluate_views import transformed
+
+        def textured_surface(seed):
+            rng = np.random.default_rng(seed)
+            image = np.full((320, 420, 3), (45, 50, 54), np.uint8)
+            for row, y in enumerate(range(15, 305, 39)):
+                for column, x in enumerate(range(13, 405, 45)):
+                    tone = int(rng.integers(60, 115))
+                    cv.rectangle(image, (x, y), (x+36,y+31), (tone,tone+4,tone+7), -1)
+                    letter = chr(65+(column+row*9+seed)%26)
+                    cv.putText(image, letter, (x+9,y+22), cv.FONT_HERSHEY_SIMPLEX, .55, (225,225,225), 1)
+            for _ in range(120):
+                x,y = rng.integers((3,3),(417,317))
+                cv.circle(image,(int(x),int(y)),int(rng.integers(1,3)),(155,160,170),-1)
+            return image
+
+        before = textured_surface(195)
+        after = transformed(before, "rotation-28")
+        result = compare_photos(before, after, closeup=True)
+        self.assertTrue(result.limited)
+        self.assertTrue(result.diagnostics["closeup_surface_only"])
+        self.assertEqual(result.region_count, 0)
+        self.assertGreater(result.coverage, .5)
+        with self.assertRaises(RetakeRequired):
+            compare_photos(before, textured_surface(74), closeup=True)
+
     def test_reference_mask_reports_which_photo_to_replace(self):
         blank = np.full_like(scene(), 110)
         with self.assertRaises(RetakeRequired) as rejected:

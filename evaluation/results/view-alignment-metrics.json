@@ -1,0 +1,1104 @@
+{
+  "description": "Controlled 2D transformations on synthetic and real product photos, plus one independent camera pair. Optional close-up mode is reported separately.",
+  "baseline_commit": "aea10bafc0c237ef39bfc45511b50d6b72d29a2c",
+  "baseline": {
+    "summary": {
+      "cases": 56,
+      "clean": 34,
+      "false_damage": 7,
+      "false_cover": 0,
+      "inconclusive": 15
+    },
+    "cases": [
+      {
+        "name": "synthetic-box-rotation-12",
+        "expected": "clean",
+        "status": "clean",
+        "coverage": 1.0,
+        "limited": false,
+        "method": "Nesne sınırı",
+        "damage": 0,
+        "cover": 0
+      },
+      {
+        "name": "synthetic-box-rotation-28",
+        "expected": "clean",
+        "status": "inconclusive",
+        "reason": "foreground"
+      },
+      {
+        "name": "synthetic-box-scale-75",
+        "expected": "clean",
+        "status": "clean",
+        "coverage": 0.994,
+        "limited": false,
+        "method": "Özellik eşleştirme (benzerlik)",
+        "damage": 0,
+        "cover": 0
+      },
+      {
+        "name": "synthetic-box-perspective-mild",
+        "expected": "clean",
+        "status": "clean",
+        "coverage": 0.984,
+        "limited": false,
+        "method": "Nesne sınırı",
+        "damage": 0,
+        "cover": 0
+      },
+      {
+        "name": "synthetic-box-perspective-strong",
+        "expected": "clean",
+        "status": "damage",
+        "coverage": 0.955,
+        "limited": false,
+        "method": "Nesne sınırı",
+        "damage": 1,
+        "cover": 0
+      },
+      {
+        "name": "synthetic-phone-rotation-12",
+        "expected": "clean",
+        "status": "clean",
+        "coverage": 0.999,
+        "limited": false,
+        "method": "Nesne sınırı",
+        "damage": 0,
+        "cover": 0
+      },
+      {
+        "name": "synthetic-phone-rotation-28",
+        "expected": "clean",
+        "status": "inconclusive",
+        "reason": "alignment"
+      },
+      {
+        "name": "synthetic-phone-scale-75",
+        "expected": "clean",
+        "status": "inconclusive",
+        "reason": "alignment"
+      },
+      {
+        "name": "synthetic-phone-perspective-mild",
+        "expected": "clean",
+        "status": "clean",
+        "coverage": 0.979,
+        "limited": false,
+        "method": "Nesne sınırı",
+        "damage": 0,
+        "cover": 0
+      },
+      {
+        "name": "synthetic-phone-perspective-strong",
+        "expected": "clean",
+        "status": "damage",
+        "coverage": 0.957,
+        "limited": false,
+        "method": "Nesne sınırı",
+        "damage": 1,
+        "cover": 0
+      },
+      {
+        "name": "synthetic-mouse-rotation-12",
+        "expected": "clean",
+        "status": "clean",
+        "coverage": 0.998,
+        "limited": false,
+        "method": "Özellik eşleştirme",
+        "damage": 0,
+        "cover": 0
+      },
+      {
+        "name": "synthetic-mouse-rotation-28",
+        "expected": "clean",
+        "status": "clean",
+        "coverage": 0.997,
+        "limited": false,
+        "method": "Özellik eşleştirme (benzerlik)",
+        "damage": 0,
+        "cover": 0
+      },
+      {
+        "name": "synthetic-mouse-scale-75",
+        "expected": "clean",
+        "status": "inconclusive",
+        "reason": "alignment"
+      },
+      {
+        "name": "synthetic-mouse-perspective-mild",
+        "expected": "clean",
+        "status": "damage",
+        "coverage": 0.996,
+        "limited": false,
+        "method": "Nesne sınırı",
+        "damage": 1,
+        "cover": 0
+      },
+      {
+        "name": "synthetic-mouse-perspective-strong",
+        "expected": "clean",
+        "status": "damage",
+        "coverage": 0.996,
+        "limited": false,
+        "method": "Nesne sınırı",
+        "damage": 1,
+        "cover": 0
+      },
+      {
+        "name": "synthetic-bottle-rotation-12",
+        "expected": "clean",
+        "status": "clean",
+        "coverage": 0.999,
+        "limited": false,
+        "method": "Nesne sınırı",
+        "damage": 0,
+        "cover": 0
+      },
+      {
+        "name": "synthetic-bottle-rotation-28",
+        "expected": "clean",
+        "status": "damage",
+        "coverage": 0.979,
+        "limited": false,
+        "method": "Nesne sınırı (afin)",
+        "damage": 1,
+        "cover": 0
+      },
+      {
+        "name": "synthetic-bottle-scale-75",
+        "expected": "clean",
+        "status": "inconclusive",
+        "reason": "alignment"
+      },
+      {
+        "name": "synthetic-bottle-perspective-mild",
+        "expected": "clean",
+        "status": "clean",
+        "coverage": 0.989,
+        "limited": false,
+        "method": "Nesne sınırı",
+        "damage": 0,
+        "cover": 0
+      },
+      {
+        "name": "synthetic-bottle-perspective-strong",
+        "expected": "clean",
+        "status": "clean",
+        "coverage": 0.992,
+        "limited": false,
+        "method": "Nesne sınırı",
+        "damage": 0,
+        "cover": 0
+      },
+      {
+        "name": "synthetic-keyboard-rotation-12",
+        "expected": "clean",
+        "status": "inconclusive",
+        "reason": "foreground"
+      },
+      {
+        "name": "synthetic-keyboard-rotation-28",
+        "expected": "clean",
+        "status": "inconclusive",
+        "reason": "alignment"
+      },
+      {
+        "name": "synthetic-keyboard-scale-75",
+        "expected": "clean",
+        "status": "clean",
+        "coverage": 0.999,
+        "limited": false,
+        "method": "Nesne sınırı",
+        "damage": 0,
+        "cover": 0
+      },
+      {
+        "name": "synthetic-keyboard-perspective-mild",
+        "expected": "clean",
+        "status": "clean",
+        "coverage": 0.987,
+        "limited": false,
+        "method": "Nesne sınırı",
+        "damage": 0,
+        "cover": 0
+      },
+      {
+        "name": "synthetic-keyboard-perspective-strong",
+        "expected": "clean",
+        "status": "damage",
+        "coverage": 0.96,
+        "limited": false,
+        "method": "Nesne sınırı",
+        "damage": 1,
+        "cover": 0
+      },
+      {
+        "name": "synthetic-headphones-rotation-12",
+        "expected": "clean",
+        "status": "clean",
+        "coverage": 0.998,
+        "limited": false,
+        "method": "Nesne sınırı",
+        "damage": 0,
+        "cover": 0
+      },
+      {
+        "name": "synthetic-headphones-rotation-28",
+        "expected": "clean",
+        "status": "inconclusive",
+        "reason": "foreground"
+      },
+      {
+        "name": "synthetic-headphones-scale-75",
+        "expected": "clean",
+        "status": "clean",
+        "coverage": 0.987,
+        "limited": false,
+        "method": "Özellik eşleştirme (benzerlik)",
+        "damage": 0,
+        "cover": 0
+      },
+      {
+        "name": "synthetic-headphones-perspective-mild",
+        "expected": "clean",
+        "status": "clean",
+        "coverage": 0.955,
+        "limited": false,
+        "method": "Nesne sınırı",
+        "damage": 0,
+        "cover": 0
+      },
+      {
+        "name": "synthetic-headphones-perspective-strong",
+        "expected": "clean",
+        "status": "inconclusive",
+        "reason": "alignment"
+      },
+      {
+        "name": "synthetic-paper-rotation-12",
+        "expected": "clean",
+        "status": "clean",
+        "coverage": 1.0,
+        "limited": false,
+        "method": "Nesne sınırı",
+        "damage": 0,
+        "cover": 0
+      },
+      {
+        "name": "synthetic-paper-rotation-28",
+        "expected": "clean",
+        "status": "inconclusive",
+        "reason": "foreground"
+      },
+      {
+        "name": "synthetic-paper-scale-75",
+        "expected": "clean",
+        "status": "clean",
+        "coverage": 1.0,
+        "limited": false,
+        "method": "Nesne sınırı",
+        "damage": 0,
+        "cover": 0
+      },
+      {
+        "name": "synthetic-paper-perspective-mild",
+        "expected": "clean",
+        "status": "clean",
+        "coverage": 0.984,
+        "limited": false,
+        "method": "Nesne sınırı",
+        "damage": 0,
+        "cover": 0
+      },
+      {
+        "name": "synthetic-paper-perspective-strong",
+        "expected": "clean",
+        "status": "damage",
+        "coverage": 0.955,
+        "limited": false,
+        "method": "Nesne sınırı",
+        "damage": 1,
+        "cover": 0
+      },
+      {
+        "name": "bottle-good.png-rotation-12",
+        "expected": "clean",
+        "status": "clean",
+        "coverage": 0.999,
+        "limited": false,
+        "method": "Özellik eşleştirme",
+        "damage": 0,
+        "cover": 0
+      },
+      {
+        "name": "bottle-good.png-rotation-28",
+        "expected": "clean",
+        "status": "clean",
+        "coverage": 0.804,
+        "limited": false,
+        "method": "Özellik eşleştirme",
+        "damage": 0,
+        "cover": 0
+      },
+      {
+        "name": "bottle-good.png-scale-75",
+        "expected": "clean",
+        "status": "clean",
+        "coverage": 0.649,
+        "limited": true,
+        "method": "Özellik eşleştirme",
+        "damage": 0,
+        "cover": 0
+      },
+      {
+        "name": "bottle-good.png-perspective-mild",
+        "expected": "clean",
+        "status": "clean",
+        "coverage": 0.998,
+        "limited": false,
+        "method": "Özellik eşleştirme",
+        "damage": 0,
+        "cover": 0
+      },
+      {
+        "name": "bottle-good.png-perspective-strong",
+        "expected": "clean",
+        "status": "clean",
+        "coverage": 0.996,
+        "limited": false,
+        "method": "Özellik eşleştirme",
+        "damage": 0,
+        "cover": 0
+      },
+      {
+        "name": "metal-nut-good.png-rotation-12",
+        "expected": "clean",
+        "status": "clean",
+        "coverage": 0.984,
+        "limited": false,
+        "method": "Özellik eşleştirme",
+        "damage": 0,
+        "cover": 0
+      },
+      {
+        "name": "metal-nut-good.png-rotation-28",
+        "expected": "clean",
+        "status": "clean",
+        "coverage": 0.712,
+        "limited": false,
+        "method": "Özellik eşleştirme",
+        "damage": 0,
+        "cover": 0
+      },
+      {
+        "name": "metal-nut-good.png-scale-75",
+        "expected": "clean",
+        "status": "clean",
+        "coverage": 0.716,
+        "limited": false,
+        "method": "Özellik eşleştirme",
+        "damage": 0,
+        "cover": 0
+      },
+      {
+        "name": "metal-nut-good.png-perspective-mild",
+        "expected": "clean",
+        "status": "clean",
+        "coverage": 0.958,
+        "limited": false,
+        "method": "Özellik eşleştirme",
+        "damage": 0,
+        "cover": 0
+      },
+      {
+        "name": "metal-nut-good.png-perspective-strong",
+        "expected": "clean",
+        "status": "clean",
+        "coverage": 0.716,
+        "limited": false,
+        "method": "Özellik eşleştirme",
+        "damage": 0,
+        "cover": 0
+      },
+      {
+        "name": "screw-good.png-rotation-12",
+        "expected": "clean",
+        "status": "clean",
+        "coverage": 0.995,
+        "limited": false,
+        "method": "Özellik eşleştirme",
+        "damage": 0,
+        "cover": 0
+      },
+      {
+        "name": "screw-good.png-rotation-28",
+        "expected": "clean",
+        "status": "clean",
+        "coverage": 0.705,
+        "limited": false,
+        "method": "Özellik eşleştirme",
+        "damage": 0,
+        "cover": 0
+      },
+      {
+        "name": "screw-good.png-scale-75",
+        "expected": "clean",
+        "status": "clean",
+        "coverage": 0.971,
+        "limited": false,
+        "method": "Özellik eşleştirme",
+        "damage": 0,
+        "cover": 0
+      },
+      {
+        "name": "screw-good.png-perspective-mild",
+        "expected": "clean",
+        "status": "clean",
+        "coverage": 0.971,
+        "limited": false,
+        "method": "Özellik eşleştirme",
+        "damage": 0,
+        "cover": 0
+      },
+      {
+        "name": "screw-good.png-perspective-strong",
+        "expected": "clean",
+        "status": "clean",
+        "coverage": 0.974,
+        "limited": false,
+        "method": "Özellik eşleştirme",
+        "damage": 0,
+        "cover": 0
+      },
+      {
+        "name": "keyboard.jpg-rotation-12",
+        "expected": "clean",
+        "status": "inconclusive",
+        "reason": "foreground"
+      },
+      {
+        "name": "keyboard.jpg-rotation-28",
+        "expected": "clean",
+        "status": "inconclusive",
+        "reason": "foreground"
+      },
+      {
+        "name": "keyboard.jpg-scale-75",
+        "expected": "clean",
+        "status": "inconclusive",
+        "reason": "foreground"
+      },
+      {
+        "name": "keyboard.jpg-perspective-mild",
+        "expected": "clean",
+        "status": "inconclusive",
+        "reason": "foreground"
+      },
+      {
+        "name": "keyboard.jpg-perspective-strong",
+        "expected": "clean",
+        "status": "inconclusive",
+        "reason": "foreground"
+      },
+      {
+        "name": "camera-same-device-different-angle",
+        "expected": "clean",
+        "status": "clean",
+        "coverage": 0.828,
+        "limited": false,
+        "method": "Özellik eşleştirme",
+        "damage": 0,
+        "cover": 0
+      }
+    ]
+  },
+  "adaptive": {
+    "summary": {
+      "cases": 56,
+      "clean": 47,
+      "false_damage": 0,
+      "false_cover": 0,
+      "inconclusive": 9,
+      "uncertain": 0
+    },
+    "cases": [
+      {
+        "name": "synthetic-box-rotation-12",
+        "expected": "clean",
+        "status": "clean",
+        "coverage": 1.0,
+        "limited": false,
+        "method": "Nesne sınırı",
+        "damage": 0,
+        "cover": 0
+      },
+      {
+        "name": "synthetic-box-rotation-28",
+        "expected": "clean",
+        "status": "inconclusive",
+        "reason": "foreground"
+      },
+      {
+        "name": "synthetic-box-scale-75",
+        "expected": "clean",
+        "status": "clean",
+        "coverage": 0.994,
+        "limited": false,
+        "method": "Özellik eşleştirme (benzerlik)",
+        "damage": 0,
+        "cover": 0
+      },
+      {
+        "name": "synthetic-box-perspective-mild",
+        "expected": "clean",
+        "status": "clean",
+        "coverage": 0.996,
+        "limited": true,
+        "method": "Nesne sınırı (perspektif)",
+        "damage": 0,
+        "cover": 0
+      },
+      {
+        "name": "synthetic-box-perspective-strong",
+        "expected": "clean",
+        "status": "clean",
+        "coverage": 0.992,
+        "limited": true,
+        "method": "Nesne sınırı (perspektif)",
+        "damage": 0,
+        "cover": 0
+      },
+      {
+        "name": "synthetic-phone-rotation-12",
+        "expected": "clean",
+        "status": "clean",
+        "coverage": 0.995,
+        "limited": false,
+        "method": "Uyarlamalı özellik eşleştirme",
+        "damage": 0,
+        "cover": 0
+      },
+      {
+        "name": "synthetic-phone-rotation-28",
+        "expected": "clean",
+        "status": "clean",
+        "coverage": 0.988,
+        "limited": false,
+        "method": "Uyarlamalı özellik eşleştirme",
+        "damage": 0,
+        "cover": 0
+      },
+      {
+        "name": "synthetic-phone-scale-75",
+        "expected": "clean",
+        "status": "clean",
+        "coverage": 0.998,
+        "limited": false,
+        "method": "Uyarlamalı nesne sınırı",
+        "damage": 0,
+        "cover": 0
+      },
+      {
+        "name": "synthetic-phone-perspective-mild",
+        "expected": "clean",
+        "status": "clean",
+        "coverage": 0.996,
+        "limited": true,
+        "method": "Nesne sınırı (perspektif)",
+        "damage": 0,
+        "cover": 0
+      },
+      {
+        "name": "synthetic-phone-perspective-strong",
+        "expected": "clean",
+        "status": "clean",
+        "coverage": 0.994,
+        "limited": true,
+        "method": "Nesne sınırı (perspektif)",
+        "damage": 0,
+        "cover": 0
+      },
+      {
+        "name": "synthetic-mouse-rotation-12",
+        "expected": "clean",
+        "status": "clean",
+        "coverage": 0.998,
+        "limited": false,
+        "method": "Özellik eşleştirme",
+        "damage": 0,
+        "cover": 0
+      },
+      {
+        "name": "synthetic-mouse-rotation-28",
+        "expected": "clean",
+        "status": "clean",
+        "coverage": 0.997,
+        "limited": false,
+        "method": "Özellik eşleştirme (benzerlik)",
+        "damage": 0,
+        "cover": 0
+      },
+      {
+        "name": "synthetic-mouse-scale-75",
+        "expected": "clean",
+        "status": "clean",
+        "coverage": 0.995,
+        "limited": false,
+        "method": "Uyarlamalı özellik eşleştirme",
+        "damage": 0,
+        "cover": 0
+      },
+      {
+        "name": "synthetic-mouse-perspective-mild",
+        "expected": "clean",
+        "status": "clean",
+        "coverage": 0.994,
+        "limited": false,
+        "method": "Uyarlamalı özellik eşleştirme",
+        "damage": 0,
+        "cover": 0
+      },
+      {
+        "name": "synthetic-mouse-perspective-strong",
+        "expected": "clean",
+        "status": "clean",
+        "coverage": 0.997,
+        "limited": false,
+        "method": "Uyarlamalı özellik eşleştirme",
+        "damage": 0,
+        "cover": 0
+      },
+      {
+        "name": "synthetic-bottle-rotation-12",
+        "expected": "clean",
+        "status": "clean",
+        "coverage": 0.999,
+        "limited": false,
+        "method": "Nesne sınırı",
+        "damage": 0,
+        "cover": 0
+      },
+      {
+        "name": "synthetic-bottle-rotation-28",
+        "expected": "clean",
+        "status": "clean",
+        "coverage": 0.998,
+        "limited": false,
+        "method": "Uyarlamalı nesne sınırı",
+        "damage": 0,
+        "cover": 0
+      },
+      {
+        "name": "synthetic-bottle-scale-75",
+        "expected": "clean",
+        "status": "clean",
+        "coverage": 0.997,
+        "limited": false,
+        "method": "Uyarlamalı nesne sınırı",
+        "damage": 0,
+        "cover": 0
+      },
+      {
+        "name": "synthetic-bottle-perspective-mild",
+        "expected": "clean",
+        "status": "clean",
+        "coverage": 0.989,
+        "limited": false,
+        "method": "Nesne sınırı",
+        "damage": 0,
+        "cover": 0
+      },
+      {
+        "name": "synthetic-bottle-perspective-strong",
+        "expected": "clean",
+        "status": "clean",
+        "coverage": 0.992,
+        "limited": false,
+        "method": "Nesne sınırı",
+        "damage": 0,
+        "cover": 0
+      },
+      {
+        "name": "synthetic-keyboard-rotation-12",
+        "expected": "clean",
+        "status": "inconclusive",
+        "reason": "foreground"
+      },
+      {
+        "name": "synthetic-keyboard-rotation-28",
+        "expected": "clean",
+        "status": "clean",
+        "coverage": 0.994,
+        "limited": true,
+        "method": "Uyarlamalı nesne sınırı",
+        "damage": 0,
+        "cover": 0
+      },
+      {
+        "name": "synthetic-keyboard-scale-75",
+        "expected": "clean",
+        "status": "clean",
+        "coverage": 0.994,
+        "limited": false,
+        "method": "Uyarlamalı özellik eşleştirme",
+        "damage": 0,
+        "cover": 0
+      },
+      {
+        "name": "synthetic-keyboard-perspective-mild",
+        "expected": "clean",
+        "status": "clean",
+        "coverage": 0.996,
+        "limited": false,
+        "method": "Uyarlamalı özellik eşleştirme",
+        "damage": 0,
+        "cover": 0
+      },
+      {
+        "name": "synthetic-keyboard-perspective-strong",
+        "expected": "clean",
+        "status": "clean",
+        "coverage": 0.995,
+        "limited": true,
+        "method": "Nesne sınırı (perspektif)",
+        "damage": 0,
+        "cover": 0
+      },
+      {
+        "name": "synthetic-headphones-rotation-12",
+        "expected": "clean",
+        "status": "clean",
+        "coverage": 0.998,
+        "limited": false,
+        "method": "Nesne sınırı",
+        "damage": 0,
+        "cover": 0
+      },
+      {
+        "name": "synthetic-headphones-rotation-28",
+        "expected": "clean",
+        "status": "inconclusive",
+        "reason": "foreground"
+      },
+      {
+        "name": "synthetic-headphones-scale-75",
+        "expected": "clean",
+        "status": "clean",
+        "coverage": 0.987,
+        "limited": false,
+        "method": "Özellik eşleştirme (benzerlik)",
+        "damage": 0,
+        "cover": 0
+      },
+      {
+        "name": "synthetic-headphones-perspective-mild",
+        "expected": "clean",
+        "status": "clean",
+        "coverage": 0.955,
+        "limited": false,
+        "method": "Nesne sınırı",
+        "damage": 0,
+        "cover": 0
+      },
+      {
+        "name": "synthetic-headphones-perspective-strong",
+        "expected": "clean",
+        "status": "clean",
+        "coverage": 0.983,
+        "limited": false,
+        "method": "Uyarlamalı özellik eşleştirme",
+        "damage": 0,
+        "cover": 0
+      },
+      {
+        "name": "synthetic-paper-rotation-12",
+        "expected": "clean",
+        "status": "clean",
+        "coverage": 0.999,
+        "limited": false,
+        "method": "Uyarlamalı özellik eşleştirme (benzerlik)",
+        "damage": 0,
+        "cover": 0
+      },
+      {
+        "name": "synthetic-paper-rotation-28",
+        "expected": "clean",
+        "status": "inconclusive",
+        "reason": "foreground"
+      },
+      {
+        "name": "synthetic-paper-scale-75",
+        "expected": "clean",
+        "status": "clean",
+        "coverage": 1.0,
+        "limited": false,
+        "method": "Nesne sınırı",
+        "damage": 0,
+        "cover": 0
+      },
+      {
+        "name": "synthetic-paper-perspective-mild",
+        "expected": "clean",
+        "status": "clean",
+        "coverage": 0.996,
+        "limited": true,
+        "method": "Nesne sınırı (perspektif)",
+        "damage": 0,
+        "cover": 0
+      },
+      {
+        "name": "synthetic-paper-perspective-strong",
+        "expected": "clean",
+        "status": "clean",
+        "coverage": 0.995,
+        "limited": true,
+        "method": "Nesne sınırı (perspektif)",
+        "damage": 0,
+        "cover": 0
+      },
+      {
+        "name": "bottle-good.png-rotation-12",
+        "expected": "clean",
+        "status": "clean",
+        "coverage": 0.999,
+        "limited": false,
+        "method": "Özellik eşleştirme",
+        "damage": 0,
+        "cover": 0
+      },
+      {
+        "name": "bottle-good.png-rotation-28",
+        "expected": "clean",
+        "status": "clean",
+        "coverage": 0.804,
+        "limited": false,
+        "method": "Özellik eşleştirme",
+        "damage": 0,
+        "cover": 0
+      },
+      {
+        "name": "bottle-good.png-scale-75",
+        "expected": "clean",
+        "status": "clean",
+        "coverage": 0.649,
+        "limited": true,
+        "method": "Özellik eşleştirme",
+        "damage": 0,
+        "cover": 0
+      },
+      {
+        "name": "bottle-good.png-perspective-mild",
+        "expected": "clean",
+        "status": "clean",
+        "coverage": 0.998,
+        "limited": false,
+        "method": "Özellik eşleştirme",
+        "damage": 0,
+        "cover": 0
+      },
+      {
+        "name": "bottle-good.png-perspective-strong",
+        "expected": "clean",
+        "status": "clean",
+        "coverage": 0.996,
+        "limited": false,
+        "method": "Özellik eşleştirme",
+        "damage": 0,
+        "cover": 0
+      },
+      {
+        "name": "metal-nut-good.png-rotation-12",
+        "expected": "clean",
+        "status": "clean",
+        "coverage": 0.984,
+        "limited": false,
+        "method": "Özellik eşleştirme",
+        "damage": 0,
+        "cover": 0
+      },
+      {
+        "name": "metal-nut-good.png-rotation-28",
+        "expected": "clean",
+        "status": "clean",
+        "coverage": 0.712,
+        "limited": false,
+        "method": "Özellik eşleştirme",
+        "damage": 0,
+        "cover": 0
+      },
+      {
+        "name": "metal-nut-good.png-scale-75",
+        "expected": "clean",
+        "status": "clean",
+        "coverage": 0.716,
+        "limited": false,
+        "method": "Özellik eşleştirme",
+        "damage": 0,
+        "cover": 0
+      },
+      {
+        "name": "metal-nut-good.png-perspective-mild",
+        "expected": "clean",
+        "status": "clean",
+        "coverage": 0.958,
+        "limited": false,
+        "method": "Özellik eşleştirme",
+        "damage": 0,
+        "cover": 0
+      },
+      {
+        "name": "metal-nut-good.png-perspective-strong",
+        "expected": "clean",
+        "status": "clean",
+        "coverage": 0.716,
+        "limited": false,
+        "method": "Özellik eşleştirme",
+        "damage": 0,
+        "cover": 0
+      },
+      {
+        "name": "screw-good.png-rotation-12",
+        "expected": "clean",
+        "status": "clean",
+        "coverage": 0.995,
+        "limited": false,
+        "method": "Özellik eşleştirme",
+        "damage": 0,
+        "cover": 0
+      },
+      {
+        "name": "screw-good.png-rotation-28",
+        "expected": "clean",
+        "status": "clean",
+        "coverage": 0.705,
+        "limited": false,
+        "method": "Özellik eşleştirme",
+        "damage": 0,
+        "cover": 0
+      },
+      {
+        "name": "screw-good.png-scale-75",
+        "expected": "clean",
+        "status": "clean",
+        "coverage": 0.971,
+        "limited": false,
+        "method": "Özellik eşleştirme",
+        "damage": 0,
+        "cover": 0
+      },
+      {
+        "name": "screw-good.png-perspective-mild",
+        "expected": "clean",
+        "status": "clean",
+        "coverage": 0.971,
+        "limited": false,
+        "method": "Özellik eşleştirme",
+        "damage": 0,
+        "cover": 0
+      },
+      {
+        "name": "screw-good.png-perspective-strong",
+        "expected": "clean",
+        "status": "clean",
+        "coverage": 0.974,
+        "limited": false,
+        "method": "Özellik eşleştirme",
+        "damage": 0,
+        "cover": 0
+      },
+      {
+        "name": "keyboard.jpg-rotation-12",
+        "expected": "clean",
+        "status": "inconclusive",
+        "reason": "foreground"
+      },
+      {
+        "name": "keyboard.jpg-rotation-28",
+        "expected": "clean",
+        "status": "inconclusive",
+        "reason": "foreground"
+      },
+      {
+        "name": "keyboard.jpg-scale-75",
+        "expected": "clean",
+        "status": "inconclusive",
+        "reason": "foreground"
+      },
+      {
+        "name": "keyboard.jpg-perspective-mild",
+        "expected": "clean",
+        "status": "inconclusive",
+        "reason": "foreground"
+      },
+      {
+        "name": "keyboard.jpg-perspective-strong",
+        "expected": "clean",
+        "status": "inconclusive",
+        "reason": "foreground"
+      },
+      {
+        "name": "camera-same-device-different-angle",
+        "expected": "clean",
+        "status": "clean",
+        "coverage": 0.828,
+        "limited": false,
+        "method": "Özellik eşleştirme",
+        "damage": 0,
+        "cover": 0
+      }
+    ],
+    "optional_closeup": [
+      {
+        "name": "rotation-12",
+        "status": "clean",
+        "coverage": 0.808,
+        "limited": true,
+        "method": "Yakın yüzey (özellik desteği)",
+        "damage": 0,
+        "cover": 0
+      },
+      {
+        "name": "rotation-28",
+        "status": "clean",
+        "coverage": 0.739,
+        "limited": true,
+        "method": "Yakın yüzey (özellik desteği)",
+        "damage": 0,
+        "cover": 0
+      },
+      {
+        "name": "scale-75",
+        "status": "clean",
+        "coverage": 0.796,
+        "limited": true,
+        "method": "Yakın yüzey (özellik desteği)",
+        "damage": 0,
+        "cover": 0
+      },
+      {
+        "name": "perspective-mild",
+        "status": "clean",
+        "coverage": 0.828,
+        "limited": true,
+        "method": "Yakın yüzey (özellik desteği)",
+        "damage": 0,
+        "cover": 0
+      },
+      {
+        "name": "perspective-strong",
+        "status": "clean",
+        "coverage": 0.808,
+        "limited": true,
+        "method": "Yakın yüzey (özellik desteği)",
+        "damage": 0,
+        "cover": 0
+      },
+      {
+        "name": "different-product",
+        "expected": "inconclusive",
+        "status": "inconclusive",
+        "reason": "alignment"
+      }
+    ]
+  }
+}

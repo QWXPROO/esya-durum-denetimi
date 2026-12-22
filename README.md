@@ -98,6 +98,19 @@ py -3 -m unittest -v tests.test_inspection
 - Yakın çekimlerde büyük maske farkı olduğunda kenar konturları ve GrabCut iki görüntüde bağımsız olarak nesnenin ortak iç yüzeyini genişletebilir. İki maske ve yeni bölgenin görsel uyumu kontrol edilir. Yaklaşık sınır çevresinde ek güvenlik payı uygulanır. İlk ve yeni güvenli analiz piksel sayıları arayüzde gösterilir.
 - Yakın kadraj hizalaması, birbirine çok yakın görüntülerde katı şablon ve yüzey eşleşmesiyle maskelerin alana göre uyuşmadığı durumlarda küçük, güvenilir ortak bölgeyi inceleyebilir. Bu kısmi sonuçta maskenin dışındaki bölümler ve kenarlar değerlendirme dışında gösterilir.
 
+## Uyarlamalı açı ve ortak yüzey karşılaştırması
+
+Önce normal SIFT/RANSAC hizalaması denenir. Eşleşmeler yetmezse yerel kontrast düzeltmesi, daha düşük dokulu alanlara uyarlanmış SIFT ve daha geniş ölçek/açı aralığında nesne sınırı hizalaması denenir. Düz yüzeylerde dört köşe ile perspektif düzeltmesi uygulanabilir. Yeni hizalamalar ortak maske, eşleşme dağılımı ve görüntü uyumu kontrollerinden geçer. Kısmi çekimlerde kenar kaybı değerlendirme dışı bırakılır; güvenilir ortak yüzey incelenir.
+
+Nesne sınırı bulunamadığında ve iki çekimde de ürün yüzeyi kadrajı dolduruyorsa **Yakın yüzeyi karşılaştır** seçeneği kullanılabilir. Bu seçenek yalnız yeterli ve dağılmış yüzey eşleşmeleri bulunursa sonuç verir. Farklı görünüm veya yetersiz ortak yüzey durumunda değerlendirme belirsiz kalabilir.
+
+`evaluation/results/view-alignment-metrics.json` 56 kontrollü denemeyi içerir. 35 sentetik ürün dönüşümü, 20 gerçek ürün fotoğrafına uygulanan iki boyutlu açı/ölçek/perspektif dönüşümü ve bağımsız bir gerçek kamera çifti kullanıldı. Doğru değişim-yok sonucu 34'ten 47'ye yükseldi, yanlış hasar 7'den 0'a düştü, belirsiz sonuç 15'ten 9'a düştü. Tam kadraj klavyesinde isteğe bağlı yakın yüzey modu beş dönüşümü doğru değerlendirdi ve farklı ürün çiftini reddetti. Bunlar gerçek üç boyutlu kamera açıları için genel doğruluk oranı değildir.
+
+```powershell
+py -3 -m evaluation.evaluate_views --output view-results.json
+py -3 -m unittest -v tests.test_inspection
+```
+
 ## Yapısal bulgular
 
 - Fotoğraf ve video karşılaştırmasında güçlü renk/parlaklık değişimi ile yeni düz kenarlar birlikte görüldüğünde, banknot veya kâğıt benzeri dikdörtgen ek malzeme olası örtülme olarak işaretlenir. Örtülen bölüm yapısal analizden çıkarılır, açık yüzeydeki adaylar değerlendirilir.

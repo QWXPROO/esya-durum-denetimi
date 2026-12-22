@@ -7,7 +7,7 @@ from tempfile import TemporaryDirectory
 import cv2 as cv
 import numpy as np
 
-from vision import OVERLAY_KIND, Comparison, Finding, RetakeRequired, compare_photos, foreground_mask, resize_for_analysis, trim_black_bars
+from vision import OVERLAY_KIND, Comparison, Finding, RetakeRequired, compare_photos, foreground_mask, object_reaches_frame_edge, resize_for_analysis, trim_black_bars
 
 MAX_VIDEO_MB = 24
 MAX_VIDEO_SECONDS = 20
@@ -95,26 +95,6 @@ def decode_samples(reader, count: int, fps: float) -> list[Frame]:
     if not usable and max(frame.sharpness for frame in frames) >= 1:
         return [max(frames, key=lambda frame: frame.sharpness)]
     return usable
-
-
-def object_reaches_frame_edge(image: np.ndarray, mask: np.ndarray) -> bool:
-    """Confirm object-like pixels continue past the segmentation's inset border."""
-    lab = cv.cvtColor(image, cv.COLOR_BGR2LAB).astype(np.int16)
-    for colors, inside in ((lab, mask), (lab[:, ::-1], mask[:, ::-1]),
-                           (lab.transpose(1, 0, 2), mask.T),
-                           (lab.transpose(1, 0, 2)[:, ::-1], mask.T[:, ::-1])):
-        height, width = inside.shape
-        rightmost = width - 1 - np.argmax(inside[:, ::-1] > 0, axis=1)
-        rows = np.flatnonzero(np.any(inside > 0, axis=1) & (rightmost >= width * .941))
-        if rows.size < max(12, height * .06):
-            continue
-        interior = colors[rows, np.maximum(0, rightmost[rows] - 2)]
-        columns = np.minimum(width - 1, rightmost[rows] + max(4, round(width * .012)))
-        distance = np.linalg.norm(colors[rows, columns] - interior, axis=1)
-        matching = np.count_nonzero(distance < 28)
-        if matching >= max(height * .025, rows.size * .40):
-            return True
-    return False
 
 
 def describe_frame(image: np.ndarray, second: float, detector) -> Frame | None:

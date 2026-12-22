@@ -204,6 +204,26 @@ def foreground_mask(image: np.ndarray) -> np.ndarray:
     raise RetakeRequired("Nesne arka plandan ayrılamadı. Eşyanın tamamını göster ve zıt renkli düz zemin kullan.")
 
 
+def object_reaches_frame_edge(image: np.ndarray, mask: np.ndarray) -> bool:
+    """Confirm object-like pixels continue past the segmentation's inset border."""
+    lab = cv.cvtColor(image, cv.COLOR_BGR2LAB).astype(np.int16)
+    for colors, inside in ((lab, mask), (lab[:, ::-1], mask[:, ::-1]),
+                           (lab.transpose(1, 0, 2), mask.T),
+                           (lab.transpose(1, 0, 2)[:, ::-1], mask.T[:, ::-1])):
+        height, width = inside.shape
+        rightmost = width - 1 - np.argmax(inside[:, ::-1] > 0, axis=1)
+        rows = np.flatnonzero(np.any(inside > 0, axis=1) & (rightmost >= width * .941))
+        if rows.size < max(12, height * .06):
+            continue
+        interior = colors[rows, np.maximum(0, rightmost[rows] - 2)]
+        columns = np.minimum(width - 1, rightmost[rows] + max(4, round(width * .012)))
+        distance = np.linalg.norm(colors[rows, columns] - interior, axis=1)
+        matching = np.count_nonzero(distance < 28)
+        if matching >= max(height * .025, rows.size * .40):
+            return True
+    return False
+
+
 def refine_nearby_outline(image, seed):
     """Grow a trusted compact seed using a separate closed contour and GrabCut."""
     seed_area = cv.countNonZero(seed)
@@ -278,20 +298,32 @@ def refine_disagreeing_masks(reference, aligned, seed):
     return first, second, common
 
 
-def register_outline(reference, current, reference_mask, current_mask):
+def register_outline(reference, current, reference_mask, current_mask, *, adaptive=False):
     """Align a low-texture object only if shape and surface agree after alignment."""
     target_area, source_area = cv.countNonZero(reference_mask), cv.countNonZero(current_mask)
     scale = float(np.sqrt(target_area / source_area))
-    if not 0.75 <= scale <= 1.33:
+    minimum_scale, maximum_scale = (.65, 1.55) if adaptive else (.75, 1.33)
+    if not minimum_scale <= scale <= maximum_scale:
         raise RetakeRequired("Çekim uzaklığı çok farklı. Ölçek farkı sınır hizalaması için fazla.")
 
     def center(mask):
         moments = cv.moments(mask, binaryImage=True)
         return np.array([moments["m10"], moments["m01"]]) / moments["m00"]
 
-    translation = center(reference_mask) - scale * center(current_mask)
+    target_center, source_center = center(reference_mask), center(current_mask)
+    translation = target_center - scale * source_center
     initial = np.array([[scale, 0, translation[0]], [0, scale, translation[1]]], dtype=np.float32)
     size = reference.shape[::-1]
+    if adaptive:
+        # Estimate the rotation from the silhouettes before local ECC fitting.
+        # This route has tighter overlap/surface tests than the normal outline fit.
+        def candidate(angle):
+            matrix = cv.getRotationMatrix2D(tuple(source_center), angle, scale)
+            matrix[:,2] += target_center - source_center
+            warped = cv.warpAffine(current_mask, matrix, size, flags=cv.INTER_NEAREST)
+            overlap = cv.countNonZero(reference_mask & warped)/max(1,cv.countNonZero(reference_mask | warped))
+            return overlap, matrix
+        initial = max((candidate(angle) for angle in (0,-12,12,-24,24,-36,36)), key=lambda item:item[0])[1]
     prepared = cv.warpAffine(current_mask, initial, size)
     fixed = cv.GaussianBlur(reference_mask, (9, 9), 0)
     moving = cv.GaussianBlur(prepared, (9, 9), 0)
@@ -322,7 +354,8 @@ def register_outline(reference, current, reference_mask, current_mask):
         overlap = intersection / (target_area + cv.countNonZero(aligned_mask) - intersection)
         last_measurements = {"outline_correlation": round(float(score), 3), "mask_iou": round(overlap, 3)}
         # Affine fitting can absorb shape changes. Require stronger overlap for it.
-        if overlap < (0.89 if motion == cv.MOTION_EUCLIDEAN else 0.92):
+        required_overlap = .94 if adaptive else (.89 if motion == cv.MOTION_EUCLIDEAN else .92)
+        if overlap < required_overlap:
             continue
 
         interior = cv.erode(common, cv.getStructuringElement(cv.MORPH_ELLIPSE, (13, 13))) > 0
@@ -337,8 +370,8 @@ def register_outline(reference, current, reference_mask, current_mask):
         offset = float(np.median(a - b))
         delta = a - gain * (b - np.median(b)) - np.median(a)
         # Ignore a global exposure shift, then require most of the surface to agree.
-        if abs(offset) <= 42 and np.percentile(np.abs(delta), 82) <= 16:
-            label = "Nesne sınırı" if motion == cv.MOTION_EUCLIDEAN else "Nesne sınırı (afin)"
+        if abs(offset) <= 42 and np.percentile(np.abs(delta), 82) <= (12 if adaptive else 16):
+            label = "Uyarlamalı nesne sınırı" if adaptive else ("Nesne sınırı" if motion == cv.MOTION_EUCLIDEAN else "Nesne sınırı (afin)")
             if best is None or overlap > best[0] + 0.025:
                 best = (overlap, transform, label)
             if overlap >= 0.96:
@@ -351,17 +384,136 @@ def register_outline(reference, current, reference_mask, current_mask):
     raise RetakeRequired(message, diagnostics=last_measurements)
 
 
-def register(reference, current, reference_mask, current_mask, *, similarity=False, robust_group=False, support_mask=None):
+def refine_planar_outline(reference, current, reference_mask, current_mask, transform):
+    """Use four well-defined planar corners when an affine fit misses perspective."""
+    def corners(mask):
+        contours, _ = cv.findContours(mask, cv.RETR_EXTERNAL, cv.CHAIN_APPROX_SIMPLE)
+        if not contours:
+            return None
+        contour = max(contours, key=cv.contourArea)
+        hull = cv.convexHull(contour)
+        if cv.contourArea(contour) < .985*cv.contourArea(hull):
+            return None
+        quad = cv.approxPolyDP(hull, .018*cv.arcLength(hull, True), True)
+        if len(quad) != 4 or not cv.isContourConvex(quad):
+            return None
+        points = quad.reshape(4,2).astype(np.float32)
+        angles = np.arctan2(points[:,1]-points[:,1].mean(),points[:,0]-points[:,0].mean())
+        points = points[np.argsort(angles)]
+        if cv.contourArea(points, oriented=True) < 0:
+            points = points[::-1].copy()
+        return points
+
+    target, source = corners(reference_mask), corners(current_mask)
+    if target is None or source is None:
+        return transform, False
+    projected = cv.perspectiveTransform(source.reshape(-1,1,2), transform).reshape(4,2)
+    source = min((np.roll(source, shift, axis=0) for shift in range(4)),
+                 key=lambda points: np.linalg.norm(cv.perspectiveTransform(points.reshape(-1,1,2), transform).reshape(4,2)-target))
+    def distortion(points):
+        return np.linalg.norm(points[0]+points[2]-points[1]-points[3])/max(1,np.linalg.norm(points[0]-points[2]))
+    if abs(distortion(source)-distortion(target)) < .035:
+        return transform, False
+    refined = cv.getPerspectiveTransform(source, target)
+    if not np.isfinite(refined).all():
+        return transform, False
+    size = reference.shape[::-1]
+    old_mask = cv.warpPerspective(current_mask, transform, size, flags=cv.INTER_NEAREST)
+    new_mask = cv.warpPerspective(current_mask, refined, size, flags=cv.INTER_NEAREST)
+    old_iou = cv.countNonZero(reference_mask & old_mask)/max(1,cv.countNonZero(reference_mask | old_mask))
+    new_iou = cv.countNonZero(reference_mask & new_mask)/max(1,cv.countNonZero(reference_mask | new_mask))
+    if new_iou < max(.94, old_iou+.025):
+        return transform, False
+    safe = cv.erode(reference_mask & new_mask, np.ones((11,11),np.uint8))>0
+    if np.count_nonzero(safe)<1600:
+        return transform, False
+    aligned = cv.warpPerspective(current, refined, size)
+    a,b = reference[safe].astype(np.float32),aligned[safe].astype(np.float32)
+    gain = np.clip((np.percentile(a,85)-np.percentile(a,15))/max(1,np.percentile(b,85)-np.percentile(b,15)),.75,1.33)
+    residual = a-gain*(b-np.median(b))-np.median(a)
+    if np.percentile(np.abs(residual),80)>12:
+        return transform, False
+    return refined, True
+
+
+def refine_outline_alignment(reference, current, reference_mask, current_mask, transform):
+    """Refine an outline fit using the unchanged interior, with a small projective correction."""
+    size = reference.shape[::-1]
+    aligned = cv.warpPerspective(current, transform, size)
+    old_mask = cv.warpPerspective(current_mask, transform, size, flags=cv.INTER_NEAREST)
+    common = reference_mask & old_mask
+    valid = cv.erode(common, np.ones((9, 9), np.uint8)) > 0
+    if np.count_nonzero(valid) < 1600:
+        return transform, False
+
+    def residual(image):
+        a = reference[valid].astype(np.float32)
+        b = image[valid].astype(np.float32)
+        spread_a = np.percentile(a, 85) - np.percentile(a, 15)
+        spread_b = np.percentile(b, 85) - np.percentile(b, 15)
+        gain = np.clip(spread_a/max(spread_b, 1), .75, 1.33)
+        return a - gain*(b - np.median(b)) - np.median(a)
+
+    initial_error = residual(aligned)
+    initial_p80 = np.percentile(np.abs(initial_error), 80)
+    if initial_p80 < 5:
+        return transform, False
+    reliable = np.zeros_like(common)
+    reliable[valid] = np.uint8(np.abs(initial_error) <= max(25, 2.5*initial_p80))*255
+    if cv.countNonZero(reliable) < .80*np.count_nonzero(valid):
+        return transform, False
+    x, y, w, h = cv.boundingRect(reference_mask)
+    corners = np.float32([[x,y],[x+w,y],[x+w,y+h],[x,y+h]]).reshape(-1,1,2)
+    try:
+        score, correction = cv.findTransformECC(
+            reference, aligned, np.eye(3, dtype=np.float32), cv.MOTION_HOMOGRAPHY,
+            (cv.TERM_CRITERIA_COUNT | cv.TERM_CRITERIA_EPS, 65, 1e-5), reliable, 5,
+        )
+        inverse = np.linalg.inv(correction)
+    except (cv.error, np.linalg.LinAlgError):
+        return transform, False
+    if score < .94 or not np.isfinite(inverse).all():
+        return transform, False
+    projected = cv.perspectiveTransform(corners, inverse)
+    displacement = np.linalg.norm(projected.reshape(-1,2)-corners.reshape(-1,2),axis=1)
+    if (not np.isfinite(projected).all() or not cv.isContourConvex(projected)
+            or cv.contourArea(projected, oriented=True) <= 0 or np.max(displacement) > .11*max(w,h)):
+        return transform, False
+    refined = inverse @ transform
+    new_mask = cv.warpPerspective(current_mask, refined, size, flags=cv.INTER_NEAREST)
+    old_iou = cv.countNonZero(common)/max(1,cv.countNonZero(reference_mask | old_mask))
+    new_iou = cv.countNonZero(reference_mask & new_mask)/max(1,cv.countNonZero(reference_mask | new_mask))
+    if new_iou < old_iou-.025 or np.mean(new_mask[valid]>0)<.97:
+        return transform, False
+    corrected = cv.warpPerspective(current, refined, size)
+    corrected_p80 = np.percentile(np.abs(residual(corrected)),80)
+    if corrected_p80 > min(15, .80*initial_p80):
+        return transform, False
+    return refined, True
+
+
+def register(reference, current, reference_mask, current_mask, *, similarity=False, robust_group=False, support_mask=None, adaptive=False):
     if reference.shape == current.shape and np.array_equal(reference, current):
         return np.eye(3), 0
 
-    detector = cv.SIFT_create(nfeatures=500 if robust_group else 2200)
-    interior = cv.getStructuringElement(cv.MORPH_ELLIPSE, (9, 9))
+    if adaptive:
+        # Local contrast makes weak but repeatable surface texture more usable.
+        enhanced = cv.createCLAHE(clipLimit=2.0, tileGridSize=(8, 8))
+        ref_features, cur_features = enhanced.apply(reference), enhanced.apply(current)
+        texture = min(float(np.std(reference[reference_mask > 0])), float(np.std(current[current_mask > 0])))
+        contrast = float(np.clip(texture / 1800, .012, .03))
+        detector = cv.SIFT_create(nfeatures=2600, contrastThreshold=contrast)
+        radius = max(3, min(9, int(round(np.sqrt(min(cv.countNonZero(reference_mask), cv.countNonZero(current_mask))) * .035)) | 1))
+        interior = cv.getStructuringElement(cv.MORPH_ELLIPSE, (radius, radius))
+    else:
+        detector = cv.SIFT_create(nfeatures=500 if robust_group else 2200)
+        ref_features, cur_features = reference, current
+        interior = cv.getStructuringElement(cv.MORPH_ELLIPSE, (9, 9))
     before_points, before_descriptors = detector.detectAndCompute(
-        reference, cv.erode(reference_mask, interior)
+        ref_features, cv.erode(reference_mask, interior)
     )
     after_points, after_descriptors = detector.detectAndCompute(
-        current, cv.erode(current_mask, interior)
+        cur_features, cv.erode(current_mask, interior)
     )
     message = "Yeterli güvenilir özellik eşleşmesi bulunamadı."
     if before_descriptors is None or after_descriptors is None:
@@ -407,6 +559,22 @@ def register(reference, current, reference_mask, current_mask, *, similarity=Fal
     area_ratio = cv.contourArea(projected, oriented=True) / (ref_width * ref_height)
     if not np.isfinite(projected).all() or not cv.isContourConvex(projected) or not 0.45 <= area_ratio <= 1.9:
         raise RetakeRequired(message)
+    if adaptive:
+        size = reference.shape[::-1]
+        aligned_mask = cv.warpPerspective(current_mask, transform, size, flags=cv.INTER_NEAREST)
+        common = reference_mask & aligned_mask
+        interior = cv.erode(common, np.ones((9, 9), np.uint8)) > 0
+        if np.count_nonzero(interior) < 1600:
+            raise RetakeRequired(message)
+        aligned = cv.warpPerspective(current, transform, size)
+        old = reference[interior].astype(np.float32)
+        new = aligned[interior].astype(np.float32)
+        old_spread = np.percentile(old, 85) - np.percentile(old, 15)
+        new_spread = np.percentile(new, 85) - np.percentile(new, 15)
+        gain = np.clip(old_spread/max(new_spread, 1), .75, 1.33)
+        error = old - gain*(new-np.median(new)) - np.median(old)
+        if np.percentile(np.abs(error), 80) > 22:
+            raise RetakeRequired("Ek özellik eşleşmeleri yüzey görünümüyle yeterince uyuşmadı.")
     if support_mask is not None:
         support_hull = cv.convexHull(np.rint(target[accepted]).astype(np.int32))
         cv.fillConvexPoly(support_mask, support_hull, 255)
@@ -703,6 +871,29 @@ def explains_local_shift(before, after, finding) -> bool:
     return error >= 24 and local <= min(37, 0.65 * error)
 
 
+def texture_persists(before, after, finding):
+    """Broad shading changes on the same textured surface are uncertain."""
+    if finding.kind not in ("Yüzey bozulması", "Yerel yapısal değişim"):
+        return False
+    x,y,w,h = finding.box
+    left,top = max(0,x-8),max(0,y-8)
+    right,bottom = min(before.shape[1],x+w+8),min(before.shape[0],y+h+8)
+    a,b = before[top:bottom,left:right],after[top:bottom,left:right]
+    if min(a.shape) < 16 or min(a.std(),b.std()) < 20:
+        return False
+    correlation = float(cv.matchTemplate(b,a,cv.TM_CCOEFF_NORMED)[0,0])
+    if correlation < .91:
+        return False
+    edges_a,edges_b = [cv.Canny(cv.GaussianBlur(q,(3,3),0),25,65) for q in (a,b)]
+    if cv.countNonZero(edges_a) < 60 or cv.countNonZero(edges_b) < 60:
+        return False
+    old_distance = cv.distanceTransform(cv.bitwise_not(edges_a),cv.DIST_L2,5)
+    new_distance = cv.distanceTransform(cv.bitwise_not(edges_b),cv.DIST_L2,5)
+    old_missing = np.count_nonzero((edges_a>0)&(new_distance>3))/cv.countNonZero(edges_a)
+    new_appeared = np.count_nonzero((edges_b>0)&(old_distance>3))/cv.countNonZero(edges_b)
+    return old_missing <= .10 and new_appeared <= .35
+
+
 OVERLAY_KIND = "Örtülme veya ek malzeme"
 
 
@@ -834,7 +1025,7 @@ def capture_measurements(gray: np.ndarray, mask: np.ndarray | None = None) -> di
     }
 
 
-def compare_photos(reference: np.ndarray, current: np.ndarray, *, inspect_overlays=False, use_learning=True, use_damage_learning=True) -> Comparison:
+def compare_photos(reference: np.ndarray, current: np.ndarray, *, inspect_overlays=False, use_learning=True, use_damage_learning=True, closeup=False) -> Comparison:
     # GrabCut and robust registration use random initialization; make repeated
     # comparisons of identical inputs independent of earlier analyses.
     cv.setRNGSeed(0)
@@ -850,19 +1041,31 @@ def compare_photos(reference: np.ndarray, current: np.ndarray, *, inspect_overla
         "attempts": [],
         "black_bars_removed": bars_removed,
     }
-    try:
-        reference_mask = foreground_mask(reference)
-    except RetakeRequired as error:
-        raise RetakeRequired(f"Önce fotoğrafı: {error}", side="before", code="foreground", diagnostics=diagnostics) from error
-    diagnostics["captures"]["before"] = capture_measurements(before_gray, reference_mask)
-    if np.array_equal(reference, current):
-        current_mask = reference_mask
+    if closeup:
+        reference_mask = np.zeros_like(before_gray)
+        current_mask = np.zeros_like(after_gray)
+        for mask in (reference_mask,current_mask):
+            inset = max(8, round(min(mask.shape)*.035))
+            mask[inset:-inset,inset:-inset] = 255
+        diagnostics["closeup_surface_only"] = True
     else:
         try:
-            current_mask = foreground_mask(current)
+            reference_mask = foreground_mask(reference)
         except RetakeRequired as error:
-            raise RetakeRequired(f"Sonra fotoğrafı: {error}", code="foreground", diagnostics=diagnostics) from error
-    diagnostics["captures"]["after"] = capture_measurements(after_gray, current_mask)
+            raise RetakeRequired(f"Önce fotoğrafı: {error}", side="before", code="foreground", diagnostics=diagnostics) from error
+        diagnostics["captures"]["before"] = capture_measurements(before_gray, reference_mask)
+        if np.array_equal(reference, current):
+            current_mask = reference_mask
+        else:
+            try:
+                current_mask = foreground_mask(current)
+            except RetakeRequired as error:
+                raise RetakeRequired(f"Sonra fotoğrafı: {error}", code="foreground", diagnostics=diagnostics) from error
+        diagnostics["captures"]["after"] = capture_measurements(after_gray, current_mask)
+    clipped = not closeup and (object_reaches_frame_edge(reference, reference_mask)
+                               or object_reaches_frame_edge(current, current_mask))
+    if clipped:
+        diagnostics["cropped_product"] = True
     height, width = reference.shape[:2]
     size = (width, height)
     ref_area = cv.countNonZero(reference_mask)
@@ -871,16 +1074,42 @@ def compare_photos(reference: np.ndarray, current: np.ndarray, *, inspect_overla
         foreground_before_percent=round(100 * ref_area / reference_mask.size, 2),
         foreground_after_percent=round(100 * cur_area / current_mask.size, 2),
     )
-    methods = ("Özellik eşleştirme", "Özellik eşleştirme (benzerlik)", "Özellik eşleştirme (sağlam küme)", "Nesne sınırı")
+    methods = ("Özellik eşleştirme", "Özellik eşleştirme (benzerlik)", "Özellik eşleştirme (sağlam küme)",
+               "Uyarlamalı özellik eşleştirme", "Uyarlamalı özellik eşleştirme (benzerlik)", "Nesne sınırı", "Uyarlamalı nesne sınırı")
     if before_gray.shape == after_gray.shape:
         methods += ("Ekran görüntüsü hizalaması" if all(bars_removed.values()) else "Yakın kadraj hizalaması",)
+    if closeup:
+        methods = ("Yakın yüzey (özellik desteği)",)
     for method in methods:
         attempt = {"method": method}
         diagnostics["attempts"].append(attempt)
-        support = np.zeros_like(reference_mask) if method.endswith("(sağlam küme)") else None
+        robust = method.endswith("(sağlam küme)") or closeup
+        support = np.zeros_like(reference_mask) if robust or (clipped and "özellik eşleştirme" in method.lower()) else None
         try:
-            if method == "Nesne sınırı":
-                transform, inliers, alignment = register_outline(before_gray, after_gray, reference_mask, current_mask)
+            if method in ("Nesne sınırı", "Uyarlamalı nesne sınırı"):
+                transform, inliers, alignment = register_outline(before_gray, after_gray, reference_mask, current_mask,
+                                                                 adaptive=method.startswith("Uyarlamalı"))
+                if alignment == "Nesne sınırı (afin)":
+                    try:
+                        alternative, _, alternate_label = register_outline(
+                            before_gray, after_gray, reference_mask, current_mask, adaptive=True)
+                        current_fit = cv.warpPerspective(current_mask, transform, size, flags=cv.INTER_NEAREST)
+                        alternate_fit = cv.warpPerspective(current_mask, alternative, size, flags=cv.INTER_NEAREST)
+                        current_iou = cv.countNonZero(reference_mask & current_fit)/max(1,cv.countNonZero(reference_mask | current_fit))
+                        alternate_iou = cv.countNonZero(reference_mask & alternate_fit)/max(1,cv.countNonZero(reference_mask | alternate_fit))
+                        if alternate_iou >= current_iou + .025:
+                            transform, alignment = alternative, alternate_label
+                            attempt["better_rotated_outline"] = True
+                    except RetakeRequired:
+                        pass
+                transform, planar = refine_planar_outline(before_gray, after_gray, reference_mask, current_mask, transform)
+                if planar:
+                    attempt["planar_refinement"] = True
+                    alignment = "Nesne sınırı (perspektif)"
+                else:
+                    transform, corrected = refine_outline_alignment(before_gray, after_gray, reference_mask, current_mask, transform)
+                    if corrected:
+                        attempt["surface_refinement"] = True
             elif method in ("Ekran görüntüsü hizalaması", "Yakın kadraj hizalaması"):
                 if cur_area < ref_area:
                     reverse, inliers = register_almost_identical(after_gray, before_gray, current_mask, reference_mask)
@@ -891,9 +1120,12 @@ def compare_photos(reference: np.ndarray, current: np.ndarray, *, inspect_overla
             else:
                 transform, inliers = register(
                     before_gray, after_gray, reference_mask, current_mask,
-                    similarity=method.endswith("(benzerlik)"), robust_group=support is not None, support_mask=support,
+                    similarity=method.endswith("(benzerlik)"), robust_group=robust, support_mask=support,
+                    adaptive=method.startswith("Uyarlamalı") or closeup,
                 )
                 alignment = method
+                if closeup and (inliers < 45 or cv.countNonZero(support) < .35 * ref_area):
+                    raise RetakeRequired("Yakın yüzeyde yeterli dağılmış özellik eşleşmesi bulunamadı.")
         except RetakeRequired as error:
             attempt.update(status="rejected", reason=str(error), **error.diagnostics)
             continue
@@ -906,6 +1138,9 @@ def compare_photos(reference: np.ndarray, current: np.ndarray, *, inspect_overla
         containment = intersection / max(1, min(ref_area, aligned_area))
         attempt.update(mask_iou=round(overlap, 3), common_coverage=round(coverage, 3),
                        smaller_mask_coverage=round(containment, 3), matching_inliers=inliers)
+        if method.startswith("Uyarlamalı özellik") and (overlap < .94 or coverage < .97):
+            attempt.update(status="rejected", reason="Ek özellik eşleşmesinde nesne sınırları yeterince tutarlı değil.")
+            continue
         required_iou = 0.75 if method.endswith("(benzerlik)") else 0.55
         limited = overlap < required_iou or coverage < 0.65
         # When one segmentation spills or loses a part, require strong feature
@@ -928,7 +1163,7 @@ def compare_photos(reference: np.ndarray, current: np.ndarray, *, inspect_overla
         if limited and not enough_local:
             attempt.update(status="rejected", reason="Ortak nesne alanı yetersiz.")
             continue
-        limited = limited or screenshot
+        limited = limited or screenshot or closeup or clipped or attempt.get("planar_refinement", False)
         if support is not None:
             common = cv.bitwise_and(common, support)
             if cv.countNonZero(common) < max(2800, 0.12 * ref_area):
@@ -1001,22 +1236,33 @@ def compare_photos(reference: np.ndarray, current: np.ndarray, *, inspect_overla
     missing = np.zeros_like(common) if limited else contour_losses(
         reference_mask, aligned_mask, before_gray, aligned_gray, common
     )
-    missing = cv.bitwise_and(missing, cv.bitwise_not(cover_mask))
+    frame_support = cv.warpPerspective(np.full(current.shape[:2],255,np.uint8), transform, size,
+                                     flags=cv.INTER_NEAREST)
+    frame_interior = cv.erode(frame_support, np.ones((9,9),np.uint8), borderType=cv.BORDER_CONSTANT, borderValue=0)
+    excluded = cv.countNonZero(missing & cv.bitwise_not(frame_interior))
+    if excluded:
+        diagnostics["clipped_edge_pixels_excluded"] = excluded
+    missing = cv.bitwise_and(missing, cv.bitwise_not(cover_mask)) & frame_interior
     findings = cv.bitwise_or(marked, missing)
     grouped = cv.morphologyEx(findings, cv.MORPH_CLOSE, cv.getStructuringElement(cv.MORPH_ELLIPSE, (13, 13)))
     findings, contours = describe_findings(grouped, missing, patches, lines)
     rejected = 0
-    if inliers and coverage < 0.95:
+    uncertain = 0
+    if inliers or clipped:
         accepted = []
         for finding, contour in zip(findings, contours):
-            if explains_local_shift(before_gray, aligned_gray, finding):
+            if inliers and explains_local_shift(before_gray, aligned_gray, finding):
                 rejected += 1
+                cv.drawContours(marked, [contour], -1, 0, cv.FILLED)
+            elif clipped and texture_persists(before_gray, aligned_gray, finding):
+                uncertain += 1
                 cv.drawContours(marked, [contour], -1, 0, cv.FILLED)
             else:
                 accepted.append((finding, contour))
         findings = tuple(finding for finding, _ in accepted)
         contours = [contour for _, contour in accepted]
     diagnostics["local_shift_filtered_regions"] = rejected
+    diagnostics["uncertain_surface_regions"] = uncertain
     if use_learning and use_damage_learning:
         annotated = []
         for finding, contour in zip(findings, contours):

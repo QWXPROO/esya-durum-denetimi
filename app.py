@@ -196,6 +196,7 @@ def reset_comparison(*, keep_before: bool = False) -> None:
     st.session_state.pop("comparison", None)
     st.session_state.pop("retake_side", None)
     st.session_state.pop("comparison_inputs", None)
+    st.session_state.pop("comparison_closeup", None)
     st.session_state.pop("verified_after", None)
     if not keep_before:
         st.session_state.pop("before_photo", None)
@@ -240,13 +241,18 @@ def compare() -> None:
         result, issue = saved
         if issue:
             show_inconclusive(issue, st.session_state.comparison_inputs)
+            if issue["code"] in ("foreground", "alignment") and not st.session_state.get("comparison_closeup"):
+                st.caption("İki çekimde de kadrajı ürün yüzeyi dolduruyorsa yakın yüzey incelemesini kullanabilirsin.")
+                if st.button("Yakın yüzeyi karşılaştır", key="compare_closeup"):
+                    analyze_pair(*st.session_state.comparison_inputs, closeup=True)
+                    st.rerun()
         else:
             show_comparison(result)
             with st.expander("Orijinal karşılaştırma fotoğrafları"):
                 for label, raw in zip(("Önce", "Sonra"), st.session_state.comparison_inputs):
                     st.image(raw, caption=label)
         if st.button("Aynı çekimleri yeniden analiz et", key="reanalyze_pair"):
-            analyze_pair(*st.session_state.comparison_inputs)
+            analyze_pair(*st.session_state.comparison_inputs, closeup=st.session_state.get("comparison_closeup", False))
             st.rerun()
         retry_before = st.session_state.get("retake_side") == "before"
         label = "Önce fotoğrafını değiştir" if retry_before else "Sonra fotoğrafını değiştir"
@@ -259,8 +265,9 @@ def compare() -> None:
         st.rerun()
 
 
-def analyze_pair(before, after) -> None:
+def analyze_pair(before, after, *, closeup=False) -> None:
     st.session_state.comparison_inputs = (before, after)
+    st.session_state.comparison_closeup = closeup
     try:
         with st.spinner("Ortak alan analiz ediliyor…"):
             if before == after:
@@ -271,7 +278,7 @@ def analyze_pair(before, after) -> None:
                     inputs.append(decode_comparison_input(raw))
                 except ValueError as error:
                     raise RetakeRequired(str(error), side=side, code="invalid_photo") from error
-            result = compare_photos(*inputs)
+            result = compare_photos(*inputs, closeup=closeup)
             product = agree_on_product(*inputs)
             if product:
                 result.diagnostics["product"] = asdict(product)
@@ -306,7 +313,12 @@ def show_comparison(result, *, profile=None, ui_key="photo") -> None:
     filtered = result.diagnostics.get("local_shift_filtered_regions", 0)
     if filtered:
         st.info(f"{filtered} bölgede mevcut desenin açıyla yer değiştirdiği görüldü.")
-    if result.diagnostics.get("refined_common_pixels"):
+    if result.diagnostics.get("clipped_edge_pixels_excluded"):
+        st.caption("Kadraj dışında kalan kenar pikselleri hasar değerlendirmesine alınmadı.")
+    if result.diagnostics.get("closeup_surface_only"):
+        st.warning("Yakın çekimde yalnızca güvenilir özellik eşleşmelerinin çevresindeki ortak yüzey incelendi. "
+                   "Nesne dış sınırı ve diğer yüzeyler değerlendirilmedi.")
+    elif result.diagnostics.get("refined_common_pixels"):
         st.warning("Nesne sınırları her iki görüntüde yeniden çıkarıldı. Güvenilir ortak iç yüzey genişletildi. "
                    "Sınırların kesinliği düşük olduğundan kenar kaybı değerlendirilmedi.")
     elif result.diagnostics.get("mask_disagreement_recovered"):
@@ -317,9 +329,12 @@ def show_comparison(result, *, profile=None, ui_key="photo") -> None:
     findings = getattr(result, "findings", ())
     overlays = sum(finding.kind == OVERLAY_KIND for finding in findings)
     structural = result.region_count - overlays
+    uncertain = result.diagnostics.get("uncertain_surface_regions", 0)
+    if uncertain:
+        st.warning(f"{uncertain} bölgede açı ve yüzey değişimi güvenle ayırt edilemedi. Bu alanlar için kesin sonuç verilmedi.")
     if overlays:
         st.warning(f"{overlays} olası örtülme veya ek malzeme bölgesi. Turkuaz alanın altında kalan yüzey değerlendirilemedi.")
-        if not structural and not result.diagnostics.get("unconfirmed_video_regions"):
+        if not structural and not result.diagnostics.get("unconfirmed_video_regions") and not uncertain:
             if result.diagnostics.get("open_surface_too_small"):
                 st.info("Kalan açık yüzey yapısal değerlendirme için yetersiz.")
             else:
@@ -327,7 +342,7 @@ def show_comparison(result, *, profile=None, ui_key="photo") -> None:
     if structural:
         st.warning(f"{structural} olası yapısal değişim bölgesi işaretlendi. İşaretleri asıl çekimlerle incele.")
         st.caption("Turuncu işaretler yüzeydeki veya kenardaki olası yapısal değişimleri gösterir.")
-    elif not overlays and not result.diagnostics.get("unconfirmed_video_regions"):
+    elif not overlays and not result.diagnostics.get("unconfirmed_video_regions") and not uncertain:
         st.info("İncelenen bölgelerde belirgin yapısal değişim adayı bulunmadı.")
     st.image(
         result.marked_view, channels="BGR", caption="Yüzey ve kenar incelemesi",
