@@ -18,7 +18,8 @@ MAX_PHOTO_BYTES = 8 * 1024 * 1024
 MAX_PACKAGE_BYTES = 50 * 1024 * 1024
 CODE_VIEW = "Kodlu genel çekim"
 DETAIL_VIEWS = ("Üst", "Alt", "Yan", "Ön", "Arka")
-CAPTURE_VIEWS = ("Genel görünüm", *DETAIL_VIEWS)
+CAPTURE_VIEWS = ("Üst", "Alt", "Ön", "Arka", "Sol", "Sağ")
+OLD_CAPTURE_VIEWS = ("Genel görünüm", "Yan")  # Still readable in packages made before shipments.
 VIEWS = ("Genel görünüm", "Ön", "Arka", "Sol", "Sağ", "Üst", "Alt", "Ayrıntı / bağlantı")
 STAGES = ("Gönderim öncesi", "Teslim sonrası", "Bağımsız durum kaydı")
 KEY_DB = Path(__file__).resolve().parent / ".private" / "evidence.sqlite3"
@@ -139,7 +140,7 @@ def read_package(raw: bytes, key_path: Path = KEY_DB) -> VerifiedPackage:
             expected_names = {"manifest.json", "manifest.hmac"}
             for index, entry in enumerate(report["captures"]):
                 name, view = entry["file"], entry["view"]
-                valid_views = CAPTURE_VIEWS
+                valid_views = CAPTURE_VIEWS + OLD_CAPTURE_VIEWS
                 if version == 1:
                     valid_views = VIEWS
                 elif version == 2:

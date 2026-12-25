@@ -11,7 +11,9 @@ import numpy as np
 from streamlit.testing.v1 import AppTest
 
 import evidence
-from vision import OVERLAY_KIND, Comparison, marked_cover_candidate, compare_photos, overlay_candidates, contour_losses, explains_local_shift, Finding, foreground_mask, RetakeRequired, trim_black_bars
+from vision import OVERLAY_KIND, Comparison, marked_cover_candidate, compare_photos, overlay_candidates, contour_losses, explains_local_shift, Finding, foreground_mask, RetakeRequired, trim_black_bars, decode_photo, shrink_photo
+from comparison_pages import video_status
+from shipments import DAMAGE, LOOK
 from video_analysis import Frame, VideoView, qualify_views, agrees, sample_video, review_videos
 
 APP = Path(__file__).resolve().parents[1] / "app.py"
@@ -44,6 +46,11 @@ def rotated(image, degrees=6):
 
 def jpeg(image):
     return cv.imencode(".jpg", image)[1].tobytes()
+
+
+def open_tool(app, page):
+    app.query_params["sayfa"] = page
+    return app.run()
 
 
 class Inspection(unittest.TestCase):
@@ -119,7 +126,7 @@ class Inspection(unittest.TestCase):
                 if family == "paper" and label == 2:
                     before, after, *_ = example
         app = AppTest.from_file(str(APP), default_timeout=20).run()
-        app.radio[0].set_value("Önce / sonra karşılaştır").run()
+        open_tool(app, "deneme")
         app.segmented_control[0].set_value("Fotoğraf yükle").run()
         app.file_uploader[0].upload("before.png", cv.imencode(".png", before)[1].tobytes()).run()
         app.button(key="keep_before").click().run()
@@ -197,7 +204,7 @@ class Inspection(unittest.TestCase):
         self.assertGreater(finding.evidence_pixels, 24)
 
         app = AppTest.from_file(str(APP), default_timeout=15).run()
-        app.radio[0].set_value("Önce / sonra karşılaştır").run()
+        open_tool(app, "deneme")
         app.camera_input[0].upload("before.jpg", jpeg(before)).run()
         app.button(key="keep_before").click().run()
         app.camera_input[0].upload("after.jpg", jpeg(rotated(after, degrees=2))).run()
@@ -302,6 +309,7 @@ class Inspection(unittest.TestCase):
         for old, new, first, second in ((before, after, reference_mask, after_mask),
                                         (after, before, after_mask, reference_mask)):
             with patch("vision.foreground_mask", side_effect=[first, second]), \
+                    patch("vision.correct_outline", side_effect=lambda image, mask, **_: mask), \
                     patch("vision.register", side_effect=RetakeRequired("Synthetic low texture")), \
                     patch("vision.register_outline", side_effect=RetakeRequired("Synthetic mask discrepancy")):
                 result = compare_photos(old, new)
@@ -386,8 +394,7 @@ class Inspection(unittest.TestCase):
 
     def test_photo_files_can_be_compared_without_export(self):
         app = AppTest.from_file(str(APP), default_timeout=15).run()
-        self.assertNotIn("Telefondan çek", app.radio[0].options)
-        app.radio[0].set_value("Önce / sonra karşılaştır").run()
+        open_tool(app, "deneme")
         app.segmented_control[0].set_value("Fotoğraf yükle").run()
         app.file_uploader[0].upload("before.jpg", jpeg(scene())).run()
         app.button(key="keep_before").click().run()
@@ -461,6 +468,30 @@ class Inspection(unittest.TestCase):
         close_but_complete = Frame(3.0, image, 120, None, thumb, 0.045)
         self.assertEqual(len(review_videos([close_but_complete], [close_but_complete]).views), 1)
 
+    def test_clearly_new_region_in_one_video_view_is_kept(self):
+        view = np.full((160, 280, 3), 215, np.uint8)
+        frame = Frame(0, view, 120, None, np.zeros((48, 48), np.uint8), .1)
+        results = {}
+        for score in (47.0, 21.0):
+            finding = Finding("Yeni iz veya eklenen parça", (60, 40, 40, 30), 40, 900, novelty=score)
+            compared = Comparison(view, view, .95, 1, 0, 50, "test", {}, False, (finding,), view)
+            results[score] = qualify_views([VideoView(frame, frame, compared)])[0]
+        self.assertEqual(len(results[47.0].result.findings), 1)
+        self.assertFalse(results[21.0].result.findings)
+        self.assertEqual(video_status(results[47.0]), DAMAGE)
+        self.assertEqual(video_status(results[21.0]), LOOK)
+
+    def test_full_size_phone_photo_is_made_smaller(self):
+        big = cv.resize(scene(), (6000, 4500))
+        raw = cv.imencode(".jpg", big)[1].tobytes()
+        with self.assertRaises(ValueError):
+            decode_photo(raw)
+        self.assertEqual(decode_photo(shrink_photo(raw)).shape[:2], (2250, 3000))
+        small = cv.imencode(".jpg", scene())[1].tobytes()
+        self.assertIs(shrink_photo(small), small)
+        with self.assertRaises(ValueError):
+            shrink_photo(b"\xff\xd8 broken")
+
     def test_video_samples_and_local_upload(self):
         def mp4_bytes(folder, name, after):
             path = Path(folder) / name
@@ -487,10 +518,10 @@ class Inspection(unittest.TestCase):
         review = review_videos(frames, sample_video(second, "after.mp4"))
         self.assertTrue(review.views)
         self.assertTrue(any(item.result.region_count or item.unconfirmed for item in review.views))
-        self.assertLessEqual(review.attempted_pairs, 7)
+        self.assertLessEqual(review.attempted_pairs, 10)
 
-        app = AppTest.from_file(str(APP), default_timeout=30).run()
-        app.radio[0].set_value("Video ile incele").run()
+        app = AppTest.from_file(str(APP), default_timeout=120).run()
+        open_tool(app, "video")
         app.file_uploader[0].upload("once.mp4", first).run()
         app.file_uploader[1].upload("sonra.mp4", second).run()
         app.button(key="video_analyze_standalone").click().run()
@@ -523,54 +554,27 @@ class Inspection(unittest.TestCase):
                     modified.writestr(name, value + b"X" if name.endswith(".jpg") else value)
             with self.assertRaisesRegex(ValueError, "eşleşmiyor"):
                 evidence.read_package(stream.getvalue(), key)
+            with patch.object(evidence.read_package, "__defaults__", (key,)):
+                app = open_tool(AppTest.from_file(str(APP), default_timeout=15), "dogrula")
+                app.file_uploader[0].upload("kanit.zip", raw).run()
+                self.assertFalse(app.exception)
+                self.assertTrue(any("doğrulandı" in message.value for message in app.success))
             other_key = Path(folder) / "other.sqlite"
             evidence.signing_key(other_key, create=True)
             with self.assertRaisesRegex(ValueError, "imzası"):
                 evidence.read_package(raw, other_key)
 
-    def test_app_captures_then_compares_and_resets(self):
+    def test_camera_pair_compares_and_resets(self):
         app = AppTest.from_file(str(APP), default_timeout=15).run()
         self.assertFalse(app.exception)
+        open_tool(app, "deneme")
         app.context["url"] = "http://192.168.1.2:8501/"
         app.run()
         self.assertTrue(any("HTTPS adresini" in warning.value for warning in app.warning))
         app.context["url"] = "https://ornek.test/"
         app.run()
         self.assertFalse(app.warning)
-        app.text_input[0].set_value("Kulaklık")
-        app.button[0].click().run()
-        self.assertFalse(app.exception)
-        self.assertTrue(app.button(key="accept_shot").disabled)
-        self.assertFalse(any(button.key == "read_code" for button in app.button))
-        self.assertFalse(any(button.key == "make_package" for button in app.button))
-        self.assertTrue({"Üst", "Alt", "Yan"}.issubset(app.selectbox[0].options))
-        app.selectbox[0].set_value("Yan").run()
-        app.camera_input[0].upload("detail.jpg", jpeg(rotated(scene()))).run()
-        app.button(key="accept_shot").click().run()
-        self.assertFalse(app.exception)
-        self.assertEqual([shot.view for shot in app.session_state.record["shots"]], ["Yan"])
-        with TemporaryDirectory() as folder:
-            key = Path(folder) / "app-secret.sqlite"
-            original = evidence.make_package
-            with patch.object(evidence, "make_package", side_effect=lambda *args: original(*args, key_path=key)):
-                app.button(key="make_package").click().run()
-            self.assertTrue(app.get("download_button"))
-            package = app.session_state.record["package"]
-            photos = evidence.read_package(package, key).photos
-            self.assertIsNone(photos["Yan"].recognized_code)
-            app.radio[0].set_value("Kanıt doğrula").run()
-            reader = evidence.read_package
-            with patch.object(evidence, "read_package", side_effect=lambda raw: reader(raw, key_path=key)):
-                app.file_uploader[0].upload("kanit.zip", package).run()
-            self.assertFalse(app.exception)
-            self.assertTrue(any("doğrulandı" in message.value for message in app.success))
-            app.radio[0].set_value("Önce / sonra karşılaştır").run()
-            app.segmented_control[0].set_value("İmzalı kanıt paketi").run()
-            with patch.object(evidence, "read_package", side_effect=lambda raw: reader(raw, key_path=key)):
-                app.file_uploader[0].upload("kanit.zip", package).run()
-            self.assertEqual(app.selectbox[0].options, ["Yan"])
-            app.segmented_control[0].set_value("Kamera").run()
-        app.radio[0].set_value("Önce / sonra karşılaştır").run()
+        open_tool(app, "deneme")
         self.assertFalse(app.exception)
         app.camera_input[0].upload("before.jpg", jpeg(scene())).run()
         self.assertEqual(len(app.camera_input), 1)
@@ -595,6 +599,28 @@ class Inspection(unittest.TestCase):
         app.button(key="reset_comparison").click().run()
         self.assertFalse(app.exception)
         self.assertTrue(app.button(key="keep_before").disabled)
+
+
+class PlainSurfaceTests(unittest.TestCase):
+    def test_surface_with_a_single_descriptor_requests_a_retake(self):
+        """One old descriptor used to crash two-neighbour matching."""
+        from unittest.mock import patch
+        import vision
+        gray = np.random.default_rng(1).integers(0, 255, (200, 200), np.uint8)
+        mask = np.full((200, 200), 255, np.uint8)
+        point = [vision.cv.KeyPoint(50, 50, 5)]
+
+        class Detector:
+            calls = 0
+
+            def detectAndCompute(self, *_):
+                self.calls += 1
+                count = 0 if self.calls == 1 else 3
+                return point * count, np.ones((count, 128), np.float32)
+
+        with patch.object(vision.cv, "SIFT_create", return_value=Detector()):
+            with self.assertRaises(vision.RetakeRequired):
+                vision.register(gray, 255 - gray, mask, mask)
 
 
 if __name__ == "__main__":

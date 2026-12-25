@@ -1,5 +1,6 @@
 """Bounded local video decoding and same-view frame pairing."""
 
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, replace
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -7,10 +8,17 @@ from tempfile import TemporaryDirectory
 import cv2 as cv
 import numpy as np
 
-from vision import OVERLAY_KIND, Comparison, Finding, RetakeRequired, compare_photos, foreground_mask, object_reaches_frame_edge, resize_for_analysis, trim_black_bars
+from product_outline import correct_outline
+from vision import OVERLAY_KIND, Comparison, Finding, RetakeRequired, compare_photos, find_product, object_reaches_frame_edge, resize_for_analysis, trim_black_bars
 
-MAX_VIDEO_MB = 24
+MAX_VIDEO_MB = 64  # Twenty seconds of 1080p at 60 frames per second.
 MAX_VIDEO_SECONDS = 20
+SAMPLES = 13            # Frames taken evenly from each video.
+ENOUGH_COMPLETE = 4     # With fewer frames that show the whole product, closer ones are used too.
+MAX_VIEWS = 5           # Frame pairs shown,
+MAX_ATTEMPTS = 10       # ... and comparisons tried for them.
+WORKERS = 8
+CLEARLY_NEW = 34.0      # Look-alike score that counts in a single view; the camera moves, so few views repeat.
 VIDEO_EXTENSIONS = ("mp4", "mov", "webm", "m4v", "3gp")
 
 
@@ -23,6 +31,7 @@ class Frame:
     thumbnail: np.ndarray
     frame_margin: float
     clipped: bool = False
+    outlines: tuple | None = None  # First and corrected mask, reused by every comparison and for the name.
 
 
 @dataclass
@@ -78,16 +87,18 @@ def sample_video(data: bytes, name: str) -> list[Frame]:
 
 
 def decode_samples(reader, count: int, fps: float) -> list[Frame]:
-    detector = cv.SIFT_create(nfeatures=500)
-    frames = []
-    for position in np.unique(np.linspace(0, count - 1, min(count, 9), dtype=int)):
-        reader.set(cv.CAP_PROP_POS_FRAMES, int(position))
-        ok, image = reader.read()
-        if not ok or image is None:
-            continue
-        frame = describe_frame(image, position / fps, detector)
-        if frame is not None:
-            frames.append(frame)
+    wanted = set(np.unique(np.linspace(0, count - 1, min(count, SAMPLES), dtype=int)).tolist())
+    pictures = []
+    # Reading in order is faster than jumping, and jumping sometimes lands on a neighbouring frame.
+    for position in range(count):
+        if not reader.grab():
+            break
+        ok, image = reader.retrieve() if position in wanted else (False, None)
+        if ok and image is not None:
+            pictures.append((resize_for_analysis(trim_black_bars(image), limit=680), position / fps))
+    with ThreadPoolExecutor(WORKERS) as pool:
+        described = pool.map(lambda picture: describe_frame(*picture), pictures)
+        frames = [frame for frame in described if frame is not None]
     if not frames:
         return []
     cutoff = max(2.0, float(np.percentile([frame.sharpness for frame in frames], 65)) * 0.18)
@@ -97,11 +108,12 @@ def decode_samples(reader, count: int, fps: float) -> list[Frame]:
     return usable
 
 
-def describe_frame(image: np.ndarray, second: float, detector) -> Frame | None:
-    image = resize_for_analysis(trim_black_bars(image), limit=680)
+def describe_frame(image: np.ndarray, second: float) -> Frame | None:
     gray = cv.cvtColor(image, cv.COLOR_BGR2GRAY)
     try:
-        mask = foreground_mask(image)
+        cv.setRNGSeed(0)
+        first = find_product(image)
+        mask = correct_outline(image, first)
     except RetakeRequired:
         return None
     focus = cv.erode(mask, np.ones((9, 9), np.uint8))
@@ -109,7 +121,7 @@ def describe_frame(image: np.ndarray, second: float, detector) -> Frame | None:
     if np.count_nonzero(covered) < 1000:
         return None
     sharpness = float(cv.Laplacian(gray, cv.CV_32F)[covered].var())
-    _, descriptors = detector.detectAndCompute(gray, focus)
+    _, descriptors = cv.SIFT_create(nfeatures=500).detectAndCompute(gray, focus)
     x, y, width, height = cv.boundingRect(mask)
     screen_height, screen_width = gray.shape
     margin = min(x / screen_width, (screen_width - x - width) / screen_width,
@@ -117,7 +129,7 @@ def describe_frame(image: np.ndarray, second: float, detector) -> Frame | None:
     subject = cv.bitwise_and(gray, gray, mask=mask)[y:y+height, x:x+width]
     thumbnail = cv.resize(subject, (48, 48), interpolation=cv.INTER_AREA)
     clipped = margin < .06 and object_reaches_frame_edge(image, mask)
-    return Frame(float(second), image, sharpness, descriptors, thumbnail, margin, clipped)
+    return Frame(float(second), image, sharpness, descriptors, thumbnail, margin, clipped, (first, mask))
 
 
 def feature_matches(first: Frame, second: Frame) -> int:
@@ -133,7 +145,7 @@ def review_videos(before: list[Frame], after: list[Frame]) -> VideoReview:
     # frame and source pixels show the object actually ends inside the frame.
     def eligible(frames):
         complete = {i for i, frame in enumerate(frames) if not frame.clipped and frame.frame_margin >= .052}
-        return complete or {i for i, frame in enumerate(frames) if not frame.clipped}
+        return complete if len(complete) >= ENOUGH_COMPLETE else {i for i, frame in enumerate(frames) if not frame.clipped}
 
     before_indices, after_indices = eligible(before), eligible(after)
     excluded = [
@@ -147,32 +159,51 @@ def review_videos(before: list[Frame], after: list[Frame]) -> VideoReview:
          for i in before_indices for j in after_indices),
         reverse=True,
     )
-    used_before, used_after = set(), set()
-    views = []
-    attempts = 0
-    rejected = []
-    for _, _, i, j in candidates:
-        if i in used_before or j in used_after:
-            continue
-        if any(float(cv.absdiff(before[i].thumbnail, view.before.thumbnail).mean()) < 4
-               and float(cv.absdiff(after[j].thumbnail, view.after.thumbnail).mean()) < 4 for view in views):
-            continue
-        if attempts == 7 or len(views) == 3:
-            break
-        attempts += 1
+    views, tried, rejected = [], [], []
+
+    def compare(pair):
+        old, new = before[pair[0]], after[pair[1]]
+        known = (old.outlines, new.outlines) if old.outlines and new.outlines else None
         try:
-            result = compare_photos(before[i].image, after[j].image, inspect_overlays=True)
+            return compare_photos(old.image, new.image, inspect_overlays=True, known_outlines=known)
         except (RetakeRequired, cv.error) as error:
-            rejected.append({
-                "before_second": round(before[i].second, 2),
-                "after_second": round(after[j].second, 2),
-                "reason": error.code if isinstance(error, RetakeRequired) else "processing_error",
-            })
-            continue
-        used_before.add(i)
-        used_after.add(j)
-        views.append(VideoView(before[i], after[j], result))
+            return error
+
+    with ThreadPoolExecutor(WORKERS) as pool:
+        failed = []  # A frame that failed twice would only use up the attempts of better ones.
+        used = []  # Frame pairs that gave a view; a failed pair leaves its frames free for the next round.
+        while len(used) < MAX_VIEWS:
+            room = min(MAX_VIEWS - len(used), MAX_ATTEMPTS - len(tried))
+            chosen = []
+            for _, _, i, j in candidates:
+                if len(chosen) == room:
+                    break
+                taken = used + chosen
+                if ((i, j) in tried or failed.count(("before", i)) >= 2 or failed.count(("after", j)) >= 2) or any(i == a or j == b or same_view(before[i], before[a])
+                                          and same_view(after[j], after[b]) for a, b in taken):
+                    continue
+                chosen.append((i, j))
+            if not chosen:
+                break
+            tried += chosen
+            for (i, j), result in zip(chosen, pool.map(compare, chosen)):
+                if isinstance(result, Comparison):
+                    used.append((i, j))
+                    views.append(VideoView(before[i], after[j], result))
+                else:
+                    failed += [("before", i), ("after", j)]
+                    rejected.append({
+                        "before_second": round(before[i].second, 2),
+                        "after_second": round(after[j].second, 2),
+                        "reason": result.code if isinstance(result, RetakeRequired) else "processing_error",
+                    })
+    attempts = len(tried)
     return VideoReview(qualify_views(views), before, after, attempts, rejected, excluded)
+
+
+def same_view(first: Frame, second: Frame) -> bool:
+    return float(cv.absdiff(first.thumbnail, second.thumbnail).mean()) < 4
+
 
 def scene_position(finding: Finding, bounds: tuple[int, int, int, int]) -> tuple[float, float]:
     x, y, w, h = finding.box
@@ -249,7 +280,8 @@ def qualify_views(views: list[VideoView]) -> list[VideoView]:
                 for j, rows in enumerate(candidates) if i != j and j not in covered_views
                 for other, other_zone in rows
             )
-            (repeated if corroborated else unconfirmed).append(finding)
+            clearly_new = finding.novelty is not None and finding.novelty >= CLEARLY_NEW
+            (repeated if corroborated or clearly_new else unconfirmed).append(finding)
 
         result = view.result
         base = result.unmarked_view if result.unmarked_view is not None else result.common_view

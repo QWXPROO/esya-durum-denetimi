@@ -5,10 +5,20 @@ from io import BytesIO
 
 import cv2 as cv
 import numpy as np
-from PIL import Image
+from PIL import Image, ImageOps
 
+from patch_alignment import register_patches
+from product_outline import correct_outline, is_table_shadow, lies_on_table, outline_from_patches
+from change_map import (CHECK_SCORE, FINE_CHANGE, KEEP_SCORE, STILL_SCORE, VIEW_CHANGE, fine_change, novel_regions, novelty_map,
+                        viewpoint_shift)
 from cover_learning import learned_cover_candidate
 from damage_learning import MIN_DAMAGE_SCORE, MIN_NEW_DENT_SCORE, classify_damage, dent_regions
+
+
+MAX_PHOTO_BYTES = 8 * 1024 * 1024
+MAX_PIXELS = 20_000_000
+MAX_UPLOAD_BYTES = 40 * 1024 * 1024
+PHOTO_SIDE = 3000  # Longest side of a photo that had to be made smaller.
 
 
 class RetakeRequired(ValueError):
@@ -30,6 +40,7 @@ class Finding:
     chroma_signature: tuple[float, float] | None = None
     learned_kind: str | None = None
     learned_score: float | None = None
+    novelty: float | None = None  # Highest look-alike score inside the marked region.
 
 
 @dataclass
@@ -46,6 +57,27 @@ class Comparison:
     findings: tuple[Finding, ...]
     before_view: np.ndarray
     unmarked_view: np.ndarray | None = None
+    novelty: np.ndarray | None = None
+    outlines: tuple | None = None  # (image, first mask) of both photos, reused to name the product.
+
+
+def shrink_photo(raw: bytes) -> bytes:
+    """Bring a full-size phone photo within the size this program stores and compares."""
+    try:
+        with Image.open(BytesIO(raw), formats=["JPEG", "PNG"]) as photo:
+            width, height = photo.size
+            if len(raw) <= MAX_PHOTO_BYTES and width * height <= MAX_PIXELS:
+                return raw
+            if len(raw) > MAX_UPLOAD_BYTES or width * height > 175_000_000:
+                raise ValueError(f"En fazla {MAX_UPLOAD_BYTES // 2 ** 20} MB boyutunda bir fotoğraf yükle.")
+            photo.draft("RGB", (PHOTO_SIDE, PHOTO_SIDE))
+            small = ImageOps.exif_transpose(photo).convert("RGB")
+            small.thumbnail((PHOTO_SIDE, PHOTO_SIDE), Image.Resampling.LANCZOS)
+    except (OSError, Image.DecompressionBombError) as error:
+        raise ValueError("Fotoğraf okunamadı. Farklı bir fotoğraf yükle.") from error
+    with BytesIO() as output:
+        small.save(output, "JPEG", quality=93)
+        return output.getvalue()
 
 
 def decode_photo(raw: bytes) -> np.ndarray:
@@ -204,6 +236,17 @@ def foreground_mask(image: np.ndarray) -> np.ndarray:
     raise RetakeRequired("Nesne arka plandan ayrılamadı. Eşyanın tamamını göster ve zıt renkli düz zemin kullan.")
 
 
+def find_product(image: np.ndarray, *, use_learning=True) -> np.ndarray:
+    """First outline of the product: by colour, or by its surface when the colours do not separate it."""
+    try:
+        return foreground_mask(image)
+    except RetakeRequired:
+        mask = outline_from_patches(image) if use_learning else None
+        if mask is None:
+            raise
+        return mask
+
+
 def object_reaches_frame_edge(image: np.ndarray, mask: np.ndarray) -> bool:
     """Confirm object-like pixels continue past the segmentation's inset border."""
     lab = cv.cvtColor(image, cv.COLOR_BGR2LAB).astype(np.int16)
@@ -222,6 +265,56 @@ def object_reaches_frame_edge(image: np.ndarray, mask: np.ndarray) -> bool:
         if matching >= max(height * .025, rows.size * .40):
             return True
     return False
+
+
+def outline_follows_frame(mask: np.ndarray) -> bool:
+    """The outline runs along the picture border, so its position there says nothing about the product."""
+    height, width = mask.shape
+    rows, columns = round(height * .03), round(width * .03)
+    return (max(np.count_nonzero(np.any(side > 0, axis=1)) for side in (mask[:, :columns], mask[:, -columns:]))
+            >= max(12, height * .10)
+            or max(np.count_nonzero(np.any(side > 0, axis=0)) for side in (mask[:rows], mask[-rows:]))
+            >= max(12, width * .10))
+
+
+def weak_border_share(image: np.ndarray, mask: np.ndarray) -> float:
+    """Share of the outline where product and table have nearly the same colour."""
+    small = resize_for_analysis(image, limit=510)
+    mask = cv.resize(mask, small.shape[1::-1], interpolation=cv.INTER_NEAREST)
+    lab = cv.GaussianBlur(cv.cvtColor(small, cv.COLOR_BGR2LAB), (0, 0), 1.5).astype(np.float32)
+    contours, _ = cv.findContours(mask, cv.RETR_EXTERNAL, cv.CHAIN_APPROX_NONE)
+    outline = max(contours, key=cv.contourArea)[:, 0].astype(np.float32)
+    along = np.roll(outline, -5, axis=0) - np.roll(outline, 5, axis=0)
+    across = np.stack((-along[:, 1], along[:, 0]), axis=1)
+    across /= np.linalg.norm(across, axis=1, keepdims=True) + 1e-6
+    height, width = mask.shape
+    contrast = np.zeros(len(outline))
+    for middle in (-3, 0, 3):  # The outline may lie a few pixels beside the real border.
+        sides, seen = [], np.ones(len(outline), bool)
+        for offset in (middle - 4, middle + 4):
+            x, y = np.rint(outline + across * offset).astype(int).T
+            seen &= (x >= 0) & (y >= 0) & (x < width) & (y < height)
+            sides.append(lab[np.clip(y, 0, height - 1), np.clip(x, 0, width - 1)])
+        contrast = np.maximum(contrast, np.linalg.norm(sides[0] - sides[1], axis=1) * seen)
+    return float(np.mean(contrast < 12))
+
+
+SIMILAR_BACKGROUND = .12  # Usual photos stay below .07; a white product on white paper reaches .4.
+
+
+def capture_problem(image: np.ndarray) -> str | None:
+    """Advice given right after a shot, while retaking it is still easy."""
+    image = resize_for_analysis(trim_black_bars(image), limit=510)
+    try:
+        cv.setRNGSeed(0)
+        mask = find_product(image)
+    except RetakeRequired:
+        return "Eşya zeminden ayırt edilemedi. Tamamını göster ve zıt renkli düz bir zemin kullan."
+    if outline_follows_frame(mask) or object_reaches_frame_edge(image, mask):
+        return "Eşyanın bir kenarı kadrajın dışında kalmış olabilir. Biraz uzaklaşıp yeniden çek."
+    if weak_border_share(image, mask) >= SIMILAR_BACKGROUND:
+        return "Zemin eşyayla aynı renkte. Açık renkli eşyayı koyu, koyu renkli eşyayı açık renkli düz bir zemine koy."
+    return None
 
 
 def refine_nearby_outline(image, seed):
@@ -521,10 +614,11 @@ def register(reference, current, reference_mask, current_mask, *, similarity=Fal
 
     matcher = cv.BFMatcher(cv.NORM_L2)
     reverse = {match.queryIdx: match.trainIdx for match in matcher.match(before_descriptors, after_descriptors)}
+    # A plain surface may leave a descriptor with fewer than two neighbours.
     good = [
-        best for best, *others in matcher.knnMatch(after_descriptors, before_descriptors, k=2)
-        if others and best.distance < (0.73 if robust_group else 0.76) * others[0].distance
-        and (robust_group or reverse.get(best.trainIdx) == best.queryIdx)
+        pair[0] for pair in matcher.knnMatch(after_descriptors, before_descriptors, k=2)
+        if len(pair) == 2 and pair[0].distance < (0.73 if robust_group else 0.76) * pair[1].distance
+        and (robust_group or reverse.get(pair[0].trainIdx) == pair[0].queryIdx)
     ]
     if len(good) < (24 if robust_group else 7 if similarity else 12):
         raise RetakeRequired(message)
@@ -894,7 +988,92 @@ def texture_persists(before, after, finding):
     return old_missing <= .10 and new_appeared <= .35
 
 
+def check_look_alikes(novelty, findings, contours, diagnostics, before, after, before_mask, after_mask,
+                      inspected, cover, frame, rough):
+    """Let the look-alike map confirm, replace or add to the candidates of the edge rules."""
+    grays = [cv.cvtColor(image, cv.COLOR_BGR2GRAY) for image in (before, after)]
+    shift = viewpoint_shift(*grays, before_mask, after_mask)
+    diagnostics["viewpoint_shift"] = round(shift, 2)
+    moved = rough or shift >= VIEW_CHANGE
+    side = max(cv.boundingRect(before_mask | after_mask)[2:]) * 1.14
+
+    def filled(contour):
+        region = np.zeros_like(before_mask)
+        cv.drawContours(region, [contour], -1, 255, cv.FILLED)
+        return region
+
+    kept, dropped = [], []
+    for finding, contour in zip(findings, contours):
+        region = filled(contour)
+        # A long rim fragment must not borrow the score of a change elsewhere in its bounding box.
+        around = (cv.dilate(region, np.ones((13, 13), np.uint8)) > 0) & (after_mask > 0)
+        score = float(np.max(novelty, initial=0, where=around))
+        if finding.kind == "Kenar kaybı" and finding.extent_px > RIM_STRIP * cv.distanceTransform(region, cv.DIST_L2, 5).max():
+            score = float(np.median(novelty[region > 0]))  # A strip along the rim is leftover misalignment.
+        if score >= (KEEP_SCORE if moved else STILL_SCORE):
+            kept.append((replace(finding, novelty=round(score, 1)), contour, region))
+        else:
+            dropped.append(contour)
+
+    interior = cv.erode(inspected, cv.getStructuringElement(cv.MORPH_ELLIPSE, (9, 9)), borderValue=0)
+    covered = cv.dilate(cover, np.ones((9, 9), np.uint8))
+    detail = None if moved else fine_change(before, after, before_mask & after_mask & frame)
+    reach = np.ones((2 * round(.02 * side) + 1,) * 2, np.uint8)
+    added, shadows = [], []
+    for contour in novel_regions(novelty, interior, side):
+        region = filled(contour)
+        area = cv.countNonZero(region)
+        if cv.countNonZero(region & covered) >= .15 * area:
+            continue
+        if detail is not None and np.percentile(detail[region > 0], 95) < FINE_CHANGE:
+            continue  # Soft shading in the same view is left to the damage model.
+        if moved and is_table_shadow(after, after_mask, region):
+            shadows.append(region)
+            continue
+        nearby = cv.dilate(region, reach)
+        same = [item for item in kept if cv.countNonZero(nearby & item[2])]
+        if same and not moved:
+            seen = cv.boundingRect(np.maximum.reduce([item[2] for item in same]))
+            if max(seen[2:]) >= WHOLE_SHARE * max(cv.boundingRect(contour)[2:]):
+                continue  # The edge rules drew this change more precisely than the map can.
+        # After a view change the edge rules see fragments; the map outlines the whole change.
+        kept = [item for item in kept if not any(item is other for other in same)]
+        short, long = sorted(cv.minAreaRect(contour)[1])
+        kind = "İnce çizik veya çatlak" if long >= 3.5 * max(short, 1) else NEW_KIND if moved or same else "Yüzey bozulması"
+        if any(item[0].kind == "Kenar kaybı" for item in same):
+            kind = "Kenar kaybı"
+        added.append((Finding(kind, cv.boundingRect(contour), max(1, round(long)), area,
+                              novelty=round(float(novelty[region > 0].max()), 1)), contour, region))
+    known = covered.copy()
+    for region in (*shadows, *(item[2] for item in (*kept, *added))):
+        known |= region
+    doubtful = []
+    for contour in novel_regions(novelty, interior, side, CHECK_SCORE):
+        region = filled(contour)
+        if not cv.countNonZero(region & known) and not is_table_shadow(after, after_mask, region):
+            doubtful.append((float(novelty[region > 0].max()), cv.boundingRect(contour)))
+    diagnostics["check_again_boxes"] = [box for _, box in sorted(doubtful, reverse=True)]
+    diagnostics["look_alike_added_regions"] = len(added)
+    if shadows:
+        diagnostics["shadow_regions"] = len(shadows)
+    kept += added
+    # Table slips into the outline only where both look alike. A torn edge is never excused this way.
+    on_table = [False] * len(kept)
+    if diagnostics.get("similar_background"):
+        on_table = [table and item[0].kind != "Kenar kaybı" for item, table in
+                    zip(kept, lies_on_table(before, before_mask, [item[2] for item in kept]))]
+    if any(on_table):
+        diagnostics["table_regions"] = sum(on_table)
+        dropped += [item[1] for item, table in zip(kept, on_table) if table]
+        kept = [item for item, table in zip(kept, on_table) if not table]
+    return tuple(item[0] for item in kept), [item[1] for item in kept], dropped
+
+
+RIM_STRIP = 14  # Length of an edge loss relative to its half thickness; torn corners are far more compact.
+WHOLE_SHARE = .5  # Edge fragments shorter than this share of a new region show only a part of it.
+NEW_KIND = "Yeni iz veya eklenen parça"  # The map sees that something is new, not whether it is dirt, a patch or a dent.
 OVERLAY_KIND = "Örtülme veya ek malzeme"
+PATCH_METHOD = "Yüzey parçası eşleştirme"
 
 
 def rectangular_cover_candidate(before, after, common):
@@ -1025,7 +1204,9 @@ def capture_measurements(gray: np.ndarray, mask: np.ndarray | None = None) -> di
     }
 
 
-def compare_photos(reference: np.ndarray, current: np.ndarray, *, inspect_overlays=False, use_learning=True, use_damage_learning=True, closeup=False) -> Comparison:
+def compare_photos(reference: np.ndarray, current: np.ndarray, *, inspect_overlays=False, use_learning=True, use_damage_learning=True, closeup=False,
+                   complete_outline=True, known_outlines=None) -> Comparison:
+    # known_outlines: (first mask, corrected mask) of both images, when the caller already has them.
     # GrabCut and robust registration use random initialization; make repeated
     # comparisons of identical inputs independent of earlier analyses.
     cv.setRNGSeed(0)
@@ -1041,6 +1222,10 @@ def compare_photos(reference: np.ndarray, current: np.ndarray, *, inspect_overla
         "attempts": [],
         "black_bars_removed": bars_removed,
     }
+    outlines = None
+    if known_outlines is not None and any(first.shape != image.shape[:2] for (first, _), image in
+                                          zip(known_outlines, (reference, current))):
+        known_outlines = None
     if closeup:
         reference_mask = np.zeros_like(before_gray)
         current_mask = np.zeros_like(after_gray)
@@ -1048,20 +1233,38 @@ def compare_photos(reference: np.ndarray, current: np.ndarray, *, inspect_overla
             inset = max(8, round(min(mask.shape)*.035))
             mask[inset:-inset,inset:-inset] = 255
         diagnostics["closeup_surface_only"] = True
+    elif known_outlines is not None:
+        (first_reference_mask, reference_mask), (first_current_mask, current_mask) = known_outlines
+        if use_learning and not complete_outline:
+            reference_mask, current_mask = [correct_outline(image, first, complete=False) for image, first in
+                                            ((reference, first_reference_mask), (current, first_current_mask))]
+        diagnostics["captures"].update(before=capture_measurements(before_gray, reference_mask),
+                                       after=capture_measurements(after_gray, current_mask))
+        outlines = (reference, first_reference_mask), (current, first_current_mask)
     else:
         try:
-            reference_mask = foreground_mask(reference)
+            reference_mask = find_product(reference, use_learning=use_learning)
         except RetakeRequired as error:
             raise RetakeRequired(f"Önce fotoğrafı: {error}", side="before", code="foreground", diagnostics=diagnostics) from error
+        first_reference_mask = reference_mask
+        if use_learning:
+            reference_mask = correct_outline(reference, reference_mask, complete=complete_outline)
         diagnostics["captures"]["before"] = capture_measurements(before_gray, reference_mask)
         if np.array_equal(reference, current):
-            current_mask = reference_mask
+            first_current_mask, current_mask = first_reference_mask, reference_mask
         else:
             try:
-                current_mask = foreground_mask(current)
+                current_mask = find_product(current, use_learning=use_learning)
             except RetakeRequired as error:
                 raise RetakeRequired(f"Sonra fotoğrafı: {error}", code="foreground", diagnostics=diagnostics) from error
+            first_current_mask = current_mask
+            if use_learning:
+                current_mask = correct_outline(current, current_mask, complete=complete_outline)
         diagnostics["captures"]["after"] = capture_measurements(after_gray, current_mask)
+        outlines = (reference, first_reference_mask), (current, first_current_mask)
+    if outlines is not None:
+        weakest = max(weak_border_share(*pair) for pair in outlines)
+        diagnostics["similar_background"] = weakest >= SIMILAR_BACKGROUND
     clipped = not closeup and (object_reaches_frame_edge(reference, reference_mask)
                                or object_reaches_frame_edge(current, current_mask))
     if clipped:
@@ -1078,6 +1281,8 @@ def compare_photos(reference: np.ndarray, current: np.ndarray, *, inspect_overla
                "Uyarlamalı özellik eşleştirme", "Uyarlamalı özellik eşleştirme (benzerlik)", "Nesne sınırı", "Uyarlamalı nesne sınırı")
     if before_gray.shape == after_gray.shape:
         methods += ("Ekran görüntüsü hizalaması" if all(bars_removed.values()) else "Yakın kadraj hizalaması",)
+    if use_learning:
+        methods += (PATCH_METHOD,)  # Only reached when every classical alignment has failed.
     if closeup:
         methods = ("Yakın yüzey (özellik desteği)",)
     for method in methods:
@@ -1116,6 +1321,12 @@ def compare_photos(reference: np.ndarray, current: np.ndarray, *, inspect_overla
                     transform = np.linalg.inv(reverse)
                 else:
                     transform, inliers = register_almost_identical(before_gray, after_gray, reference_mask, current_mask)
+                alignment = method
+            elif method == PATCH_METHOD:
+                matched = register_patches(reference, current, reference_mask, current_mask)
+                if matched is None:
+                    raise RetakeRequired("Yüzey parçaları yeterince eşleşmedi.")
+                transform, inliers = matched
                 alignment = method
             else:
                 transform, inliers = register(
@@ -1163,7 +1374,7 @@ def compare_photos(reference: np.ndarray, current: np.ndarray, *, inspect_overla
         if limited and not enough_local:
             attempt.update(status="rejected", reason="Ortak nesne alanı yetersiz.")
             continue
-        limited = limited or screenshot or closeup or clipped or attempt.get("planar_refinement", False)
+        limited = limited or screenshot or closeup or clipped or method == PATCH_METHOD or attempt.get("planar_refinement", False)
         if support is not None:
             common = cv.bitwise_and(common, support)
             if cv.countNonZero(common) < max(2800, 0.12 * ref_area):
@@ -1176,6 +1387,13 @@ def compare_photos(reference: np.ndarray, current: np.ndarray, *, inspect_overla
         aligned = cv.warpPerspective(current, transform, size)
         break
     else:
+        # Completed outlines can bring in a changed part that a plain product needs to be aligned without.
+        if outlines is not None and use_learning and complete_outline and not all(
+                np.array_equal(used, correct_outline(*pair, complete=False))
+                for used, pair in zip((reference_mask, current_mask), outlines)):
+            return compare_photos(original_reference, original_current, inspect_overlays=inspect_overlays,
+                                  use_learning=use_learning, use_damage_learning=use_damage_learning,
+                                  complete_outline=False, known_outlines=known_outlines)
         raise RetakeRequired(
             "Fotoğraflarda yeterli ortak ve güvenilir hizalama bulunamadı.",
             code="alignment", diagnostics=diagnostics,
@@ -1225,7 +1443,10 @@ def compare_photos(reference: np.ndarray, current: np.ndarray, *, inspect_overla
         diagnostics["marked_cover_box"] = cover.box
         diagnostics["covered_common_percent"] = round(100 * cv.countNonZero(common & cover_mask) / cv.countNonZero(common), 2)
         safe = cv.bitwise_and(safe, cv.bitwise_not(cover_mask))
-    if cv.countNonZero(safe) >= 1600:
+    if method == PATCH_METHOD:
+        # Patch votes align to a few pixels; edge rules would mark every rim. The look-alike map decides.
+        marked, patches, lines = (np.zeros_like(common) for _ in range(3))
+    elif cv.countNonZero(safe) >= 1600:
         try:
             marked, patches, lines = structural_candidates(before_gray, aligned_gray, common, safe)
         except RetakeRequired as error:
@@ -1236,9 +1457,13 @@ def compare_photos(reference: np.ndarray, current: np.ndarray, *, inspect_overla
     missing = np.zeros_like(common) if limited else contour_losses(
         reference_mask, aligned_mask, before_gray, aligned_gray, common
     )
+    rim_unknown = not closeup and (outline_follows_frame(reference_mask) or outline_follows_frame(current_mask))
     frame_support = cv.warpPerspective(np.full(current.shape[:2],255,np.uint8), transform, size,
                                      flags=cv.INTER_NEAREST)
     frame_interior = cv.erode(frame_support, np.ones((9,9),np.uint8), borderType=cv.BORDER_CONSTANT, borderValue=0)
+    if rim_unknown:
+        diagnostics["clipped_edge_pixels_excluded"] = cv.countNonZero(missing)
+        missing[:] = 0
     excluded = cv.countNonZero(missing & cv.bitwise_not(frame_interior))
     if excluded:
         diagnostics["clipped_edge_pixels_excluded"] = excluded
@@ -1261,6 +1486,17 @@ def compare_photos(reference: np.ndarray, current: np.ndarray, *, inspect_overla
                 accepted.append((finding, contour))
         findings = tuple(finding for finding, _ in accepted)
         contours = [contour for _, contour in accepted]
+    novelty = novelty_map(reference, aligned, reference_mask, aligned_mask, frame_support) if use_learning else None
+    if novelty is not None:
+        findings, contours, dropped = check_look_alikes(
+            novelty, findings, contours, diagnostics, reference, aligned, reference_mask, aligned_mask,
+            safe if limited or rim_unknown else frame_interior & aligned_mask, cover_mask, frame_support, method == PATCH_METHOD)
+        rejected += len(dropped)
+        for mask in (marked, missing):
+            cv.drawContours(mask, dropped, -1, 0, cv.FILLED)
+        added = np.zeros_like(marked)
+        cv.drawContours(added, contours, -1, 255, cv.FILLED)
+        marked |= added & safe
     diagnostics["local_shift_filtered_regions"] = rejected
     diagnostics["uncertain_surface_regions"] = uncertain
     if use_learning and use_damage_learning:
@@ -1321,7 +1557,11 @@ def compare_photos(reference: np.ndarray, current: np.ndarray, *, inspect_overla
             diagnostics["marked_cover_box"] = cover.box
             findings = findings + (cover,)
         else:
-            findings = findings + overlay_candidates(reference, aligned, reference_mask, aligned_mask, common, limited)
+            tinted = overlay_candidates(reference, aligned, reference_mask, aligned_mask, common, limited)
+            if novelty is not None:  # Warm light along a white rim is coloured too, but looks like the rim did before.
+                tinted = tuple(item for item in tinted if novelty[item.box[1]:item.box[1] + item.box[3],
+                                                                  item.box[0]:item.box[0] + item.box[2]].max() >= KEEP_SCORE)
+            findings = findings + tinted
     return Comparison(only_common, overlay, coverage, len(findings),
                       100 * cv.countNonZero(marked) / max(1, cv.countNonZero(safe)), inliers, alignment, diagnostics, limited,
-                      findings, cv.bitwise_and(reference, reference, mask=reference_mask), unmarked)
+                      findings, cv.bitwise_and(reference, reference, mask=reference_mask), unmarked, novelty, outlines)
